@@ -93,13 +93,14 @@ public class ReelsSettingsActivity extends BaseActivity {
             }
 
             if (isImmersiveInterfaceRespectForcedEdgeToEdge() && rootView != null && toolbar != null) {
+                final Toolbar nonNullToolbar = toolbar;
                 ViewCompat.setOnApplyWindowInsetsListener(rootView, new OnApplyWindowInsetsListener() {
                     @NonNull
                     @Override
                     public WindowInsetsCompat onApplyWindowInsets(@NonNull View v, @NonNull WindowInsetsCompat insets) {
                         Insets allInsets = Utils.getInsets(insets, false, isForcedImmersiveInterface());
 
-                        setMargins(toolbar,
+                        setMargins(nonNullToolbar,
                                 allInsets.left,
                                 allInsets.top,
                                 allInsets.right,
