@@ -2,28 +2,144 @@
 <androidx.constraintlayout.widget.ConstraintLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/item_reel_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@android:color/black">
 
+    <!-- Ambient blurred thumbnail backdrop to replace harsh top/bottom black bars -->
+    <ImageView
+        android:id="@+id/ambient_backdrop_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:alpha="0.72"
+        android:contentDescription="@null"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Soft dark ambient veil so foreground video stays punchy -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#4D000000"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Foreground uncropped video player (transparent shutter lets ambient backdrop show while buffering or letterboxing) -->
     <androidx.media3.ui.PlayerView
         android:id="@+id/player_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         app:use_controller="false"
         app:resize_mode="fixed_width"
+        app:shutter_background_color="@android:color/transparent"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Double-tap like heart animation -->
+    <!-- Bottom gradient scrim for readable titles & controls -->
+    <View
+        android:id="@+id/item_bottom_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="260dp"
+        android:background="@drawable/reels_bottom_scrim"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Hold-to-speed floating indicator pill -->
+    <TextView
+        android:id="@+id/speed_up_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="96dp"
+        android:background="@drawable/reels_glass_pill"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:text="2.0x ▶▶"
+        android:textColor="@android:color/white"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Per-video buffering spinner -->
+    <ProgressBar
+        android:id="@+id/buffering_progress_bar"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:indeterminateTint="@android:color/white"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Per-video error / retry state -->
+    <LinearLayout
+        android:id="@+id/video_error_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="@drawable/reels_glass_pill"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_error_outline_white_24dp"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Video unavailable"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/video_retry_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:text="Tap to retry"
+            android:textColor="@android:color/white"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Double-tap like animation -->
     <ImageView
         android:id="@+id/like_animation"
-        android:layout_width="120dp"
-        android:layout_height="120dp"
-        android:src="@drawable/ic_upvote_24dp"
-        app:tint="#F44336"
+        android:layout_width="112dp"
+        android:layout_height="112dp"
+        android:src="@drawable/ic_upvote_filled_24dp"
+        app:tint="#FFFF8B60"
         android:visibility="gone"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -33,10 +149,12 @@
     <!-- Pause indicator (tap to pause) -->
     <ImageView
         android:id="@+id/pause_indicator"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:padding="16dp"
+        android:background="@drawable/reels_glass_circle"
         android:src="@drawable/ic_play_arrow_24dp"
-        app:tint="#88FFFFFF"
+        app:tint="#E6FFFFFF"
         android:visibility="gone"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -50,124 +168,175 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
-        android:layout_marginEnd="16dp"
+        android:layout_marginEnd="14dp"
         android:layout_marginBottom="32dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-            <ImageView
-                android:id="@+id/upvote_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_upvote_24dp"
-                app:tint="@android:color/white"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <ImageView
+            android:id="@+id/upvote_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_upvote_24dp"
+            app:tint="@android:color/white"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Upvote" />
 
-            <TextView
-                android:id="@+id/score_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="0"
-                android:textColor="@android:color/white"
-                android:shadowColor="#80000000"
-                android:shadowRadius="4"
-                android:textSize="12sp"
-                android:layout_marginBottom="16dp"/>
+        <TextView
+            android:id="@+id/score_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0"
+            android:textColor="@android:color/white"
+            android:shadowColor="#99000000"
+            android:shadowRadius="4"
+            android:textStyle="bold"
+            android:textSize="11sp"
+            android:layout_marginBottom="10dp" />
 
-            <ImageView
-                android:id="@+id/downvote_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_downvote_24dp"
-                app:tint="@android:color/white"
-            android:layout_marginBottom="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <ImageView
+            android:id="@+id/downvote_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_downvote_24dp"
+            app:tint="@android:color/white"
+            android:layout_marginBottom="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Downvote" />
 
-            <ImageView
-                android:id="@+id/comments_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_comment_grey_24dp"
-                app:tint="@android:color/white"
-            android:layout_marginBottom="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <ImageView
+            android:id="@+id/comments_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_comment_grey_24dp"
+            app:tint="@android:color/white"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Comments" />
 
-            <ImageView
-                android:id="@+id/save_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_bookmark_grey_24dp"
-                app:tint="@android:color/white"
-            android:layout_marginBottom="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <TextView
+            android:id="@+id/comments_count_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0"
+            android:textColor="#E6FFFFFF"
+            android:shadowColor="#99000000"
+            android:shadowRadius="4"
+            android:textStyle="bold"
+            android:textSize="11sp"
+            android:layout_marginBottom="10dp" />
 
-            <ImageView
-                android:id="@+id/share_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_share_grey_24dp"
-                app:tint="@android:color/white"
-            android:layout_marginBottom="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <ImageView
+            android:id="@+id/save_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_bookmark_border_grey_24dp"
+            app:tint="@android:color/white"
+            android:layout_marginBottom="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Save" />
 
-        <!-- HD/SD Quality toggle button -->
-            <TextView
-                android:id="@+id/quality_button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="HD"
-                android:textColor="@android:color/white"
+        <ImageView
+            android:id="@+id/share_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_share_grey_24dp"
+            app:tint="@android:color/white"
+            android:layout_marginBottom="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Share" />
+
+        <ImageView
+            android:id="@+id/download_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_file_download_toolbar_white_24dp"
+            app:tint="@android:color/white"
+            android:layout_marginBottom="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Download" />
+
+        <!-- HD/SD Quality toggle badge -->
+        <TextView
+            android:id="@+id/quality_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="HD"
+            android:textColor="@android:color/white"
             android:textSize="11sp"
             android:textStyle="bold"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:layout_marginBottom="16dp"
-            android:background="@drawable/exo_player_control_button_circular_background"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/reels_glass_pill"
             android:clickable="true"
             android:focusable="true" />
 
         <!-- Mute toggle button -->
-            <ImageView
-                android:id="@+id/mute_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="8dp"
-                android:src="@drawable/ic_unmute_24dp"
-                app:tint="@android:color/white"
-            android:background="?attr/selectableItemBackgroundBorderless" />
+        <ImageView
+            android:id="@+id/mute_button"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:padding="8dp"
+            android:src="@drawable/ic_unmute_24dp"
+            app:tint="@android:color/white"
+            android:background="@drawable/reels_glass_circle"
+            android:contentDescription="Mute or Unmute" />
     </LinearLayout>
 
-
-    <!-- Bottom-left: subreddit name + post title + "View post" tap target -->
+    <!-- Bottom-left: subreddit pill + author + expandable title + "View post" chip -->
     <LinearLayout
         android:id="@+id/info_container"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:layout_marginStart="16dp"
-        android:layout_marginEnd="8dp"
-        android:layout_marginBottom="32dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="28dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toStartOf="@id/actions_container">
 
-        <TextView
-            android:id="@+id/subreddit_text"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="r/subreddit"
-            android:textColor="@android:color/white"
-            android:shadowColor="#80000000"
-            android:shadowRadius="4"
-            android:textStyle="bold"
-            android:textSize="16sp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/subreddit_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/reels_glass_pill"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:text="r/subreddit"
+                android:textColor="@android:color/white"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/author_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="u/author"
+                android:textColor="#CCFFFFFF"
+                android:shadowColor="#80000000"
+                android:shadowRadius="4"
+                android:textSize="12sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/title_text"
@@ -178,48 +347,77 @@
             android:shadowColor="#80000000"
             android:shadowRadius="4"
             android:textSize="14sp"
+            android:lineSpacingExtra="2dp"
             android:maxLines="2"
             android:ellipsize="end"
-            android:layout_marginTop="4dp" />
+            android:layout_marginTop="8dp" />
 
-        <!-- "View post" tap target (also activated by swipe-left gesture) -->
+        <!-- "View post" pill target (also activated by swipe-left gesture) -->
         <LinearLayout
             android:id="@+id/open_post_hint"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:layout_marginTop="6dp"
-            android:background="?attr/selectableItemBackground"
-            android:padding="4dp">
+            android:layout_marginTop="8dp"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="View post"
-                android:textColor="#CCFFFFFF"
-                android:textSize="12sp" />
+                android:textColor="#E6FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <ImageView
-                android:layout_width="14dp"
-                android:layout_height="14dp"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
                 android:layout_marginStart="2dp"
                 android:src="@drawable/ic_keyboard_arrow_down_24dp"
                 android:rotation="-90"
-                app:tint="#CCFFFFFF" />
+                app:tint="#E6FFFFFF" />
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Live timestamp pill while scrubbing -->
+    <TextView
+        android:id="@+id/scrub_time_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/reels_glass_pill"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:text="0:00 / 0:00"
+        android:textColor="@android:color/white"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/seek_bar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Progress seekbar at the very bottom -->
-
+    <!-- Sleek minimal seekbar -->
     <SeekBar
         android:id="@+id/seek_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="4dp"
-        android:paddingStart="0dp"
-        android:paddingEnd="0dp"
+        android:minHeight="24dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="6dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:splitTrack="false"
+        android:progressDrawable="@drawable/reels_seekbar_progress"
+        android:thumb="@drawable/reels_seekbar_thumb"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

@@ -5,25 +5,28 @@ import java.util.Map;
 import android.content.Intent;
 
 import ml.docilealligator.infinityforreddit.customviews.NavigationWrapper;
-import ml.docilealligator.infinityforreddit.activities.InboxActivity;
-import ml.docilealligator.infinityforreddit.activities.SearchActivity;
-import ml.docilealligator.infinityforreddit.activities.ViewUserDetailActivity;
-import ml.docilealligator.infinityforreddit.activities.SubscribedThingListingActivity;
-import ml.docilealligator.infinityforreddit.activities.ViewSubredditDetailActivity;
-import ml.docilealligator.infinityforreddit.activities.AccountPostsActivity;
-import ml.docilealligator.infinityforreddit.activities.AccountSavedThingActivity;
+import ml.docilealligator.infinityforreddit.events.PostUpdateEventToPostList;
 import ml.docilealligator.infinityforreddit.events.ShowThumbnailOnTheLeftInCompactLayoutEvent;
 import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 import ml.docilealligator.infinityforreddit.post.PostPagingSource;
 
+import android.Manifest;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -33,41 +36,40 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.media3.common.VideoSize;
-import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.viewpager2.widget.ViewPager2;
-import androidx.appcompat.widget.SwitchCompat;
 import android.widget.ImageView;
 import android.widget.EditText;
 import android.text.Editable;
 import android.text.TextWatcher;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-
 import ml.docilealligator.infinityforreddit.adapters.CategoryAdapter;
+import ml.docilealligator.infinityforreddit.apis.StreamableAPI;
+import ml.docilealligator.infinityforreddit.bottomsheetfragments.PostTypeBottomSheetFragment;
+import ml.docilealligator.infinityforreddit.bottomsheetfragments.ShareBottomSheetFragment;
 import ml.docilealligator.infinityforreddit.utils.NsfwCategoryManager;
-
-
-
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
-
 
 import javax.inject.Inject;
 import javax.inject.Named;
+import javax.inject.Provider;
 
 import ml.docilealligator.infinityforreddit.Infinity;
 import ml.docilealligator.infinityforreddit.R;
@@ -81,14 +83,18 @@ import ml.docilealligator.infinityforreddit.post.Post;
 import ml.docilealligator.infinityforreddit.postfilter.PostFilter;
 import ml.docilealligator.infinityforreddit.readpost.NullReadPostsList;
 import ml.docilealligator.infinityforreddit.readpost.ReadPostsListInterface;
+import ml.docilealligator.infinityforreddit.services.DownloadMediaService;
+import ml.docilealligator.infinityforreddit.services.DownloadRedditVideoService;
 import ml.docilealligator.infinityforreddit.thing.SaveThing;
 import ml.docilealligator.infinityforreddit.thing.SortType;
 import ml.docilealligator.infinityforreddit.thing.VoteThing;
 import ml.docilealligator.infinityforreddit.utils.APIUtils;
+import ml.docilealligator.infinityforreddit.utils.MediaFileNameUtils;
 import ml.docilealligator.infinityforreddit.utils.SeenPostsManager;
 import ml.docilealligator.infinityforreddit.utils.SharedPreferencesUtils;
 
 import androidx.media3.ui.AspectRatioFrameLayout;
+import okhttp3.OkHttpClient;
 import retrofit2.Retrofit;
 
 public class ReelsActivity extends BaseActivity {
@@ -117,6 +123,9 @@ public class ReelsActivity extends BaseActivity {
     @Inject @Named("current_account")
     SharedPreferences mCurrentAccountSharedPreferences;
 
+    @Inject @Named("bottom_app_bar")
+    SharedPreferences mBottomAppBarSharedPreferences;
+
     @Inject
     CustomThemeWrapper mCustomThemeWrapper;
 
@@ -125,6 +134,18 @@ public class ReelsActivity extends BaseActivity {
 
     @Inject @Named("no_oauth")
     Retrofit mRetrofit;
+
+    @Inject @Named("redgifs")
+    Retrofit mRedgifsRetrofit;
+
+    @Inject
+    Provider<StreamableAPI> mStreamableApiProvider;
+
+    @Inject @Named("media3")
+    OkHttpClient mMedia3OkHttpClient;
+
+    @Inject
+    SimpleCache mSimpleCache;
 
     @Inject
     Executor mExecutor;
@@ -143,6 +164,18 @@ public class ReelsActivity extends BaseActivity {
     private ImageView reelsSettingsButton;
     private LinearLayout categorySelectorContainer;
     private TextView categoryTextView;
+    private ImageView lockedBackButton;
+    private TextView lockedSubredditText;
+    private View emptyStateContainer;
+    private TextView emptyTitleText;
+    private TextView emptySubtitleText;
+    private View emptyRetryButton;
+    private int lastInsetTop = 0;
+    private int lastInsetLeft = 0;
+    private int lastInsetRight = 0;
+    private int lastInsetBottom = 0;
+    private static final int PERMISSION_REQUEST_WRITE_EXTERNAL_STORAGE = 2001;
+    @Nullable private Post pendingDownloadPost = null;
 
 
     public static final String PREF_NSFW_CATEGORY = "pref_reels_nsfw_category";
@@ -164,7 +197,19 @@ public class ReelsActivity extends BaseActivity {
     private int sfwPosition        = 0;
     private int nsfwPosition       = 0;
     private int subscribedPosition = 0;
-    private boolean isLoading = false;
+    private final boolean[] modeLoading = new boolean[3];
+    private final int[] fetchGeneration = new int[3];
+    private final int[] emptyPageStreak = new int[3];
+    private static final int MAX_EMPTY_PAGE_FETCHES = 5;
+
+    private final Set<String> sfwPostIds        = new HashSet<>();
+    private final Set<String> nsfwPostIds       = new HashSet<>();
+    private final Set<String> subscribedPostIds = new HashSet<>();
+    private final Map<String, int[]> detectedVideoDimensions = new HashMap<>();
+
+    private final Handler landscapeHandler = new Handler(Looper.getMainLooper());
+    @Nullable private Runnable landscapeRunnable;
+    @Nullable private Runnable touchUnlockRunnable;
 
     /** Current sort type. Default: HOT. */
     @NonNull private SortType.Type currentSortType = SortType.Type.HOT;
@@ -265,6 +310,7 @@ public class ReelsActivity extends BaseActivity {
         ((Infinity) getApplication()).getAppComponent().inject(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_reels);
+        EventBus.getDefault().register(this);
 
         // Force status and navigation bars to black since Reels is inherently a dark mode experience
         getWindow().setStatusBarColor(android.graphics.Color.BLACK);
@@ -289,12 +335,22 @@ public class ReelsActivity extends BaseActivity {
         reelsSettingsButton     = findViewById(R.id.reels_settings_button);
         categorySelectorContainer = findViewById(R.id.category_selector_container);
         categoryTextView          = findViewById(R.id.category_text_view);
+        lockedBackButton          = findViewById(R.id.locked_back_button);
+        lockedSubredditText       = findViewById(R.id.locked_subreddit_text);
+        emptyStateContainer       = findViewById(R.id.reels_empty_state_container);
+        emptyTitleText            = findViewById(R.id.reels_empty_title_text);
+        emptySubtitleText         = findViewById(R.id.reels_empty_subtitle_text);
+        emptyRetryButton          = findViewById(R.id.reels_empty_retry_button);
+
+        emptyRetryButton.setOnClickListener(v -> {
+            hideEmptyState();
+            clearCurrentAdapter();
+            fetchVideos();
+        });
 
         updateTopOverlayPadding(getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
 
         categorySelectorContainer.setOnClickListener(v -> showCategoryPopup());
-
-
 
         // Read settings from ReelsSettingsActivity prefs
         applySettingsFromPrefs();
@@ -302,11 +358,13 @@ public class ReelsActivity extends BaseActivity {
         // Subreddit-locked mode from Intent
         lockedSubreddit = getIntent().getStringExtra(EXTRA_SUBREDDIT_NAME);
         if (lockedSubreddit != null) {
-            // Hide mode selector and sort center chip – subreddit mode uses its own label
-            modeSelectorContainer.setVisibility(View.INVISIBLE);
+            modeSelectorContainer.setVisibility(View.GONE);
+            lockedBackButton.setVisibility(View.VISIBLE);
+            lockedSubredditText.setVisibility(View.VISIBLE);
+            lockedSubredditText.setText("r/" + lockedSubreddit);
+            lockedBackButton.setOnClickListener(v -> finish());
             sortSelectorContainer.setVisibility(View.VISIBLE);
         }
-
 
         // Refresh button
         refreshButton.setOnClickListener(v -> {
@@ -324,6 +382,42 @@ public class ReelsActivity extends BaseActivity {
         sfwAdapter        = new ReelsAdapter(this, listener);
         nsfwAdapter       = new ReelsAdapter(this, listener);
         subscribedAdapter = new ReelsAdapter(this, listener);
+
+        sfwAdapter.configureMediaDependencies(mSimpleCache, mMedia3OkHttpClient, mRedgifsRetrofit,
+                mStreamableApiProvider, mExecutor, mCurrentAccountSharedPreferences);
+        nsfwAdapter.configureMediaDependencies(mSimpleCache, mMedia3OkHttpClient, mRedgifsRetrofit,
+                mStreamableApiProvider, mExecutor, mCurrentAccountSharedPreferences);
+        subscribedAdapter.configureMediaDependencies(mSimpleCache, mMedia3OkHttpClient, mRedgifsRetrofit,
+                mStreamableApiProvider, mExecutor, mCurrentAccountSharedPreferences);
+
+        View rootView = findViewById(R.id.reels_root_container);
+        if (rootView != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                lastInsetTop = bars.top;
+                lastInsetLeft = bars.left;
+                lastInsetRight = bars.right;
+                lastInsetBottom = bars.bottom;
+
+                boolean isLand = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+                updateTopOverlayPadding(isLand);
+
+                View navCard = findViewById(R.id.reels_bottom_nav_card);
+                if (navCard != null && navCard.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) navCard.getLayoutParams();
+                    int desiredBottom = (int) (12 * getResources().getDisplayMetrics().density) + lastInsetBottom;
+                    if (lp.bottomMargin != desiredBottom) {
+                        lp.bottomMargin = desiredBottom;
+                        navCard.setLayoutParams(lp);
+                    }
+                }
+
+                sfwAdapter.setSystemInsets(lastInsetLeft, lastInsetRight, lastInsetBottom);
+                nsfwAdapter.setSystemInsets(lastInsetLeft, lastInsetRight, lastInsetBottom);
+                subscribedAdapter.setSystemInsets(lastInsetLeft, lastInsetRight, lastInsetBottom);
+                return insets;
+            });
+        }
 
         viewPager.setOrientation(ViewPager2.ORIENTATION_VERTICAL);
         viewPager.setAdapter(sfwAdapter);
@@ -353,7 +447,7 @@ public class ReelsActivity extends BaseActivity {
                 // Auto-advance: attach listener to jump when video ends
                 if (autoAdvance) attachAutoAdvanceListener(currentAdapter, position);
 
-                if (position >= currentAdapter.getItemCount() - 5 && !isLoading) {
+                if (position >= currentAdapter.getItemCount() - 5 && !modeLoading[currentMode]) {
                     fetchVideos();
                 }
 
@@ -391,27 +485,44 @@ public class ReelsActivity extends BaseActivity {
             nsfwAdapter.setShowBottomNav(true);
             subscribedAdapter.setShowBottomNav(true);
 
-            String accountName = mCurrentAccountSharedPreferences.getString(SharedPreferencesUtils.ACCOUNT_NAME, "");
-            if (accountName == null) accountName = "";
-            int option1 = mSharedPreferences.getInt((accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT : "") + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_1, SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBSCRIPTIONS);
-            int option2 = mSharedPreferences.getInt((accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT : "") + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_2, accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SEARCH : SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_MULTIREDDITS);
-            int option3 = mSharedPreferences.getInt((accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT : "") + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_3, accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REFRESH : SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_INBOX);
-            int option4 = mSharedPreferences.getInt((accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT : "") + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_4, accountName.equals(ml.docilealligator.infinityforreddit.account.Account.ANONYMOUS_ACCOUNT) ? SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_CHANGE_SORT_TYPE : SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_PROFILE);
+            String prefsPrefix = Account.ANONYMOUS_ACCOUNT.equals(accountName) ? Account.ANONYMOUS_ACCOUNT : "";
+            int optionCount = mBottomAppBarSharedPreferences.getInt(prefsPrefix + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_COUNT, 4);
+            int option1 = mBottomAppBarSharedPreferences.getInt(prefsPrefix + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_1, SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBSCRIPTIONS);
+            int option2 = mBottomAppBarSharedPreferences.getInt(prefsPrefix + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_2, SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REELS);
 
-            navigationWrapper.bindOptionDrawableResource(getBottomAppBarOptionDrawableResource(option1),
-                    getBottomAppBarOptionDrawableResource(option2), getBottomAppBarOptionDrawableResource(option3),
-                    getBottomAppBarOptionDrawableResource(option4));
-            
-            navigationWrapper.option1BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option1));
-            navigationWrapper.option2BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option2));
-            navigationWrapper.option3BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option3));
-            navigationWrapper.option4BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option4));
+            if (optionCount == 2) {
+                navigationWrapper.bindOptionDrawableResource(getBottomAppBarOptionDrawableResource(option1), getBottomAppBarOptionDrawableResource(option2));
+                navigationWrapper.bindOptions(option1, option2);
+                navigationWrapper.option2BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option1));
+                navigationWrapper.option4BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option2));
+                setBottomAppBarContentDescription(navigationWrapper.option2BottomAppBar, option1);
+                setBottomAppBarContentDescription(navigationWrapper.option4BottomAppBar, option2);
+            } else {
+                int option3 = mBottomAppBarSharedPreferences.getInt(prefsPrefix + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_3, Account.ANONYMOUS_ACCOUNT.equals(accountName) ? SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REFRESH : SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_INBOX);
+                int option4 = mBottomAppBarSharedPreferences.getInt(prefsPrefix + SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_4, Account.ANONYMOUS_ACCOUNT.equals(accountName) ? SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_CHANGE_SORT_TYPE : SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_PROFILE);
+
+                navigationWrapper.bindOptionDrawableResource(getBottomAppBarOptionDrawableResource(option1),
+                        getBottomAppBarOptionDrawableResource(option2), getBottomAppBarOptionDrawableResource(option3),
+                        getBottomAppBarOptionDrawableResource(option4));
+                navigationWrapper.bindOptions(option1, option2, option3, option4);
+
+                navigationWrapper.option1BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option1));
+                navigationWrapper.option2BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option2));
+                navigationWrapper.option3BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option3));
+                navigationWrapper.option4BottomAppBar.setOnClickListener(view -> bottomAppBarOptionAction(option4));
+
+                setBottomAppBarContentDescription(navigationWrapper.option1BottomAppBar, option1);
+                setBottomAppBarContentDescription(navigationWrapper.option2BottomAppBar, option2);
+                setBottomAppBarContentDescription(navigationWrapper.option3BottomAppBar, option3);
+                setBottomAppBarContentDescription(navigationWrapper.option4BottomAppBar, option4);
+            }
 
             ImageView optionCenter = findViewById(R.id.option_center_bottom_app_bar);
             if (optionCenter != null) {
                 optionCenter.setVisibility(View.VISIBLE);
                 optionCenter.setImageResource(R.drawable.ic_home_day_night_24dp);
                 optionCenter.setColorFilter(android.graphics.Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN);
+                optionCenter.setContentDescription(getString(R.string.content_description_home));
                 optionCenter.setOnClickListener(v -> {
                     Intent intent = new Intent(ReelsActivity.this, MainActivity.class);
                     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -421,7 +532,9 @@ public class ReelsActivity extends BaseActivity {
             }
         }
 
-        fetchVideos();
+        if (savedInstanceState == null) {
+            fetchVideos();
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -441,10 +554,15 @@ public class ReelsActivity extends BaseActivity {
         super.onResume();
         // Re-read settings in case the user changed them in ReelsSettingsActivity
         applySettingsFromPrefs();
-        // Re-apply landscape mode to the currently visible video
+        // Rebuild NSFW category deck on next fetch in case categories were edited in settings
+        if (currentMode == MODE_NSFW) {
+            activeCategoryKey = null;
+        }
+        // Re-apply landscape mode and live settings UI to the currently visible video
         ReelsAdapter currentAdapter = getCurrentAdapter();
         int pos = getCurrentPosition();
         if (currentAdapter != null) {
+            currentAdapter.refreshSettingsUI();
             if (currentAdapter.getItemCount() > 0) {
                 detectAndApplyLandscapeMode(currentAdapter, pos);
             }
@@ -452,39 +570,42 @@ public class ReelsActivity extends BaseActivity {
         }
     }
 
-
-
     /**
      * Called whenever a new video page is shown. Applies the user's chosen
      * landscape mode: Default (nothing), Autorotate (seamless rotation),
      * or Fill (zoom-crop in portrait).
      */
     private void detectAndApplyLandscapeMode(ReelsAdapter adapter, int position) {
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        if (landscapeRunnable != null) {
+            landscapeHandler.removeCallbacks(landscapeRunnable);
+        }
+        final int targetMode = currentMode;
+        landscapeRunnable = () -> {
+            if (isFinishing() || isDestroyed() || currentMode != targetMode) return;
             Post post = adapter.getPostAt(position);
             if (post == null) return;
 
             int width = 0, height = 0;
-            java.util.ArrayList<Post.Preview> previews = post.getPreviews();
-            if (previews != null && !previews.isEmpty()) {
-                width  = previews.get(0).getPreviewWidth();
-                height = previews.get(0).getPreviewHeight();
+            int[] detected = detectedVideoDimensions.get(post.getId());
+            if (detected != null && detected[0] > 0 && detected[1] > 0) {
+                width = detected[0];
+                height = detected[1];
+            } else {
+                java.util.ArrayList<Post.Preview> previews = post.getPreviews();
+                if (previews != null && !previews.isEmpty()) {
+                    width  = previews.get(0).getPreviewWidth();
+                    height = previews.get(0).getPreviewHeight();
+                }
             }
             boolean isLandscapeVideo = (width > 0 && height > 0 && width > height);
 
             switch (landscapeMode) {
                 case ReelsSettingsActivity.LANDSCAPE_AUTOROTATE:
-                    // Reset fill mode on adapter (use fit, not zoom)
                     adapter.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT, position);
-                    if (isLandscapeVideo) {
-                        rotateToOrientation(true);
-                    } else {
-                        rotateToOrientation(false);
-                    }
+                    rotateToOrientation(isLandscapeVideo);
                     break;
 
                 case ReelsSettingsActivity.LANDSCAPE_FILLIN:
-                    // Stay portrait; zoom-crop to fill the screen
                     rotateToOrientation(false);
                     adapter.setResizeMode(
                             isLandscapeVideo
@@ -495,31 +616,35 @@ public class ReelsActivity extends BaseActivity {
 
                 case ReelsSettingsActivity.LANDSCAPE_DEFAULT:
                 default:
-                    // Portrait, no changes — video shows with black bars
                     rotateToOrientation(false);
                     adapter.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH, position);
                     break;
             }
-        }, 350);
+        };
+        landscapeHandler.postDelayed(landscapeRunnable, 150);
     }
 
     private void updateTopOverlayPadding(boolean isLandscape) {
         View topOverlay = findViewById(R.id.top_overlay_container);
         if (topOverlay != null) {
+            float density = getResources().getDisplayMetrics().density;
             int topPadding;
             if (isLandscape) {
-                topPadding = (int) (24 * getResources().getDisplayMetrics().density);
+                topPadding = Math.max(lastInsetTop, (int) (24 * density));
             } else {
-                int statusBarHeight = 0;
-                int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-                if (resourceId > 0) {
-                    statusBarHeight = getResources().getDimensionPixelSize(resourceId);
-                } else {
-                    statusBarHeight = (int) (32 * getResources().getDisplayMetrics().density);
+                int statusBarHeight = lastInsetTop;
+                if (statusBarHeight <= 0) {
+                    int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+                    if (resourceId > 0) {
+                        statusBarHeight = getResources().getDimensionPixelSize(resourceId);
+                    } else {
+                        statusBarHeight = (int) (32 * density);
+                    }
                 }
-                topPadding = statusBarHeight + (int) (6 * getResources().getDisplayMetrics().density);
+                topPadding = statusBarHeight + (int) (6 * density);
             }
-            topOverlay.setPadding(topOverlay.getPaddingLeft(), topPadding, topOverlay.getPaddingRight(), topOverlay.getPaddingBottom());
+            int baseSide = (int) (16 * density);
+            topOverlay.setPadding(baseSide + lastInsetLeft, topPadding, baseSide + lastInsetRight, topOverlay.getPaddingBottom());
         }
     }
 
@@ -536,12 +661,12 @@ public class ReelsActivity extends BaseActivity {
         }
         ReelsAdapter currentAdapter = getCurrentAdapter();
         if (currentAdapter != null) {
-            currentAdapter.notifyDataSetChanged();
+            currentAdapter.refreshLayoutMetrics();
         }
     }
 
     /**
-     * Rotates the screen instantly (no animation) to the given orientation.
+     * Rotates the screen to the given orientation.
      */
     private void rotateToOrientation(boolean landscape) {
         View navCard = findViewById(R.id.reels_bottom_nav_card);
@@ -559,20 +684,20 @@ public class ReelsActivity extends BaseActivity {
         boolean alreadyLandscape = (currentOrientation == Configuration.ORIENTATION_LANDSCAPE);
         if (landscape == alreadyLandscape) return;
 
-        // Suppress rotation animation
         getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        overridePendingTransition(0, 0);
         setRequestedOrientation(target);
 
-        ReelsAdapter currentAdapter = getCurrentAdapter();
-        if (currentAdapter != null) {
-            currentAdapter.notifyDataSetChanged();
+        if (touchUnlockRunnable != null) {
+            landscapeHandler.removeCallbacks(touchUnlockRunnable);
         }
-
-        new Handler(Looper.getMainLooper()).postDelayed(() ->
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE), 400);
+        touchUnlockRunnable = () -> {
+            if (!isFinishing() && !isDestroyed()) {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            }
+        };
+        landscapeHandler.postDelayed(touchUnlockRunnable, 250);
     }
 
     /**
@@ -600,7 +725,9 @@ public class ReelsActivity extends BaseActivity {
         popup.setOnMenuItemClickListener(item -> {
             int newMode = item.getItemId();
             if (currentMode == newMode) return true;
-            getCurrentAdapter().releasePlayers();
+            ReelsAdapter oldAdapter = getCurrentAdapter();
+            boolean wasMuted = oldAdapter.isMuted();
+            oldAdapter.releasePlayers();
             currentMode = newMode;
             updateModeUI();
             // Reset sort to HOT when switching modes (keeps it simple)
@@ -608,13 +735,18 @@ public class ReelsActivity extends BaseActivity {
             currentSortTime = null;
             updateSortUI();
             ReelsAdapter newAdapter = getCurrentAdapter();
+            newAdapter.setMuted(wasMuted);
             int newPos = getCurrentPosition();
             viewPager.setAdapter(newAdapter);
             viewPager.setCurrentItem(newPos, false);
             if (newAdapter.getItemCount() == 0) {
+                hideEmptyState();
+                rotateToOrientation(false);
                 fetchVideos();
             } else {
+                hideEmptyState();
                 newAdapter.playVideoAt(newPos);
+                detectAndApplyLandscapeMode(newAdapter, newPos);
             }
             return true;
         });
@@ -757,11 +889,35 @@ public class ReelsActivity extends BaseActivity {
         return sfwPosition;
     }
 
+    private Set<String> getPostIdSetForMode(int mode) {
+        if (mode == MODE_NSFW) return nsfwPostIds;
+        if (mode == MODE_SUBSCRIBED) return subscribedPostIds;
+        return sfwPostIds;
+    }
+
+    private ReelsAdapter getAdapterForMode(int mode) {
+        if (mode == MODE_NSFW) return nsfwAdapter;
+        if (mode == MODE_SUBSCRIBED) return subscribedAdapter;
+        return sfwAdapter;
+    }
+
     private void clearCurrentAdapter() {
+        fetchGeneration[currentMode]++;
+        modeLoading[currentMode] = false;
+        emptyPageStreak[currentMode] = 0;
+        getPostIdSetForMode(currentMode).clear();
         getCurrentAdapter().clear();
-        if (currentMode == MODE_NSFW)            nsfwAfter = null;
-        else if (currentMode == MODE_SUBSCRIBED) subscribedAfter = null;
-        else                                     sfwAfter = null;
+        if (currentMode == MODE_NSFW) {
+            nsfwAfter = null;
+            nsfwPosition = 0;
+        } else if (currentMode == MODE_SUBSCRIBED) {
+            subscribedAfter = null;
+            subscribedPosition = 0;
+        } else {
+            sfwAfter = null;
+            sfwPosition = 0;
+        }
+        viewPager.setCurrentItem(0, false);
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -771,29 +927,48 @@ public class ReelsActivity extends BaseActivity {
     private ReelsAdapter.InteractionListener buildInteractionListener() {
         return new ReelsAdapter.InteractionListener() {
             @Override
-            public void onUpvote(Post post, int position) {
-                String accessToken = mCurrentAccountSharedPreferences.getString(
-                        SharedPreferencesUtils.ACCESS_TOKEN, null);
-                if (accessToken == null) return;
-                SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
-                VoteThing.voteThing(ReelsActivity.this, mOauthRetrofit, accessToken,
-                        new VoteThing.VoteThingListener() {
-                            @Override public void onVoteThingSuccess(int p) {}
-                            @Override public void onVoteThingFail(int p) {}
-                        }, post.getFullName(), APIUtils.DIR_UPVOTE, position);
+            public boolean isLoggedIn() {
+                String token = mCurrentAccountSharedPreferences.getString(SharedPreferencesUtils.ACCESS_TOKEN, null);
+                return token != null && !Account.ANONYMOUS_ACCOUNT.equals(accountName);
             }
 
             @Override
-            public void onDownvote(Post post, int position) {
-                String accessToken = mCurrentAccountSharedPreferences.getString(
+            public void onLoginRequired() {
+                Toast.makeText(ReelsActivity.this, R.string.login_first, Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onUpvote(Post post, int position, int previousVoteType) {
+                String token = mCurrentAccountSharedPreferences.getString(
                         SharedPreferencesUtils.ACCESS_TOKEN, null);
-                if (accessToken == null) return;
+                if (token == null) return;
+                final ReelsAdapter targetAdapter = getCurrentAdapter();
                 SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
-                VoteThing.voteThing(ReelsActivity.this, mOauthRetrofit, accessToken,
+                String dir = post.getVoteType() == 1 ? APIUtils.DIR_UPVOTE : APIUtils.DIR_UNVOTE;
+                VoteThing.voteThing(ReelsActivity.this, mOauthRetrofit, token,
                         new VoteThing.VoteThingListener() {
                             @Override public void onVoteThingSuccess(int p) {}
-                            @Override public void onVoteThingFail(int p) {}
-                        }, post.getFullName(), APIUtils.DIR_DOWNVOTE, position);
+                            @Override public void onVoteThingFail(int p) {
+                                targetAdapter.revertVote(p, previousVoteType);
+                            }
+                        }, post.getFullName(), dir, position);
+            }
+
+            @Override
+            public void onDownvote(Post post, int position, int previousVoteType) {
+                String token = mCurrentAccountSharedPreferences.getString(
+                        SharedPreferencesUtils.ACCESS_TOKEN, null);
+                if (token == null) return;
+                final ReelsAdapter targetAdapter = getCurrentAdapter();
+                SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
+                String dir = post.getVoteType() == -1 ? APIUtils.DIR_DOWNVOTE : APIUtils.DIR_UNVOTE;
+                VoteThing.voteThing(ReelsActivity.this, mOauthRetrofit, token,
+                        new VoteThing.VoteThingListener() {
+                            @Override public void onVoteThingSuccess(int p) {}
+                            @Override public void onVoteThingFail(int p) {
+                                targetAdapter.revertVote(p, previousVoteType);
+                            }
+                        }, post.getFullName(), dir, position);
             }
 
             @Override
@@ -802,26 +977,52 @@ public class ReelsActivity extends BaseActivity {
             }
 
             @Override
-            public void onSave(Post post) {
-                String accessToken = mCurrentAccountSharedPreferences.getString(
+            public void onSave(Post post, int position, boolean previousSaved) {
+                String token = mCurrentAccountSharedPreferences.getString(
                         SharedPreferencesUtils.ACCESS_TOKEN, null);
-                if (accessToken == null) return;
+                if (token == null) return;
+                final ReelsAdapter targetAdapter = getCurrentAdapter();
                 SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
-                SaveThing.saveThing(mOauthRetrofit, accessToken, post.getFullName(),
-                        new SaveThing.SaveThingListener() {
-                            @Override public void success() {}
-                            @Override public void failed() {}
-                        });
+                SaveThing.SaveThingListener saveListener = new SaveThing.SaveThingListener() {
+                    @Override public void success() {}
+                    @Override public void failed() {
+                        targetAdapter.revertSave(position, previousSaved);
+                    }
+                };
+                if (post.isSaved()) {
+                    SaveThing.saveThing(mOauthRetrofit, token, post.getFullName(), saveListener);
+                } else {
+                    SaveThing.unsaveThing(mOauthRetrofit, token, post.getFullName(), saveListener);
+                }
             }
 
             @Override
             public void onShare(Post post) {
                 SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
-                Intent shareIntent = new Intent(Intent.ACTION_SEND);
-                shareIntent.setType("text/plain");
-                shareIntent.putExtra(Intent.EXTRA_SUBJECT, post.getTitle());
-                shareIntent.putExtra(Intent.EXTRA_TEXT, post.getPermalink());
-                startActivity(Intent.createChooser(shareIntent, "Share"));
+                Bundle bundle = new Bundle();
+                bundle.putString(ShareBottomSheetFragment.EXTRA_POST_LINK, post.getPermalink());
+                bundle.putInt(ShareBottomSheetFragment.EXTRA_MEDIA_TYPE, post.getPostType());
+                if (post.getPostType() == Post.VIDEO_TYPE) {
+                    String mediaLink = post.getVideoDownloadUrl() != null ? post.getVideoDownloadUrl() : post.getVideoUrl();
+                    if (mediaLink != null) {
+                        bundle.putString(ShareBottomSheetFragment.EXTRA_MEDIA_LINK, mediaLink);
+                    }
+                } else if (post.getPostType() == Post.GIF_TYPE) {
+                    String mediaLink = post.getMp4Variant() != null ? post.getMp4Variant() : post.getUrl();
+                    if (mediaLink != null) {
+                        bundle.putString(ShareBottomSheetFragment.EXTRA_MEDIA_LINK, mediaLink);
+                    }
+                }
+                bundle.putParcelable(ShareBottomSheetFragment.EXTRA_POST, post);
+                ShareBottomSheetFragment shareBottomSheetFragment = new ShareBottomSheetFragment();
+                shareBottomSheetFragment.setArguments(bundle);
+                shareBottomSheetFragment.show(getSupportFragmentManager(), shareBottomSheetFragment.getTag());
+            }
+
+            @Override
+            public void onDownload(Post post, int position) {
+                SeenPostsManager.markSeen(mSharedPreferences, post.getId(), REELS_NAMESPACE);
+                requestPermissionAndDownload(post);
             }
 
             @Override
@@ -836,7 +1037,35 @@ public class ReelsActivity extends BaseActivity {
                 intent.putExtra(ViewSubredditDetailActivity.EXTRA_SUBREDDIT_NAME_KEY, subredditName);
                 startActivity(intent);
             }
+
+            @Override
+            public void onVideoSizeDetected(int position, int width, int height) {
+                ReelsAdapter adapter = getCurrentAdapter();
+                Post post = adapter.getPostAt(position);
+                if (post != null) {
+                    detectedVideoDimensions.put(post.getId(), new int[]{width, height});
+                    if (position == getCurrentPosition()) {
+                        detectAndApplyLandscapeMode(adapter, position);
+                    }
+                }
+            }
+
+            @Override
+            public void onVideoPlaybackFailed(Post post, int position) {
+                if (position == getCurrentPosition()) {
+                    Toast.makeText(ReelsActivity.this, "Unable to play this video", Toast.LENGTH_SHORT).show();
+                }
+            }
         };
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onPostUpdateEvent(PostUpdateEventToPostList event) {
+        if (event != null && event.post != null) {
+            if (sfwAdapter != null) sfwAdapter.syncUpdatedPost(event.post);
+            if (nsfwAdapter != null) nsfwAdapter.syncUpdatedPost(event.post);
+            if (subscribedAdapter != null) subscribedAdapter.syncUpdatedPost(event.post);
+        }
     }
 
     private void openPostDetail(Post post) {
@@ -851,18 +1080,100 @@ public class ReelsActivity extends BaseActivity {
     // Fetch videos
     // ─────────────────────────────────────────────────────────────────────
 
-    private void fetchVideos() {
-        isLoading = true;
-        new Handler(Looper.getMainLooper()).post(() -> progressBar.setVisibility(View.VISIBLE));
+    private void showEmptyState(String title, String subtitle) {
+        if (emptyStateContainer != null) {
+            if (emptyTitleText != null) emptyTitleText.setText(title);
+            if (emptySubtitleText != null) emptySubtitleText.setText(subtitle);
+            emptyStateContainer.setVisibility(View.VISIBLE);
+        }
+    }
 
-        final boolean fetchSubscribed = (currentMode == MODE_SUBSCRIBED);
+    private void hideEmptyState() {
+        if (emptyStateContainer != null) {
+            emptyStateContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void requestPermissionAndDownload(Post post) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != PackageManager.PERMISSION_GRANTED) {
+                pendingDownloadPost = post;
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                        PERMISSION_REQUEST_WRITE_EXTERNAL_STORAGE);
+                return;
+            }
+        }
+        downloadPost(post);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_WRITE_EXTERNAL_STORAGE && grantResults.length > 0) {
+            if (grantResults[0] == PackageManager.PERMISSION_GRANTED && pendingDownloadPost != null) {
+                downloadPost(pendingDownloadPost);
+            } else if (grantResults[0] == PackageManager.PERMISSION_DENIED) {
+                Toast.makeText(this, R.string.no_storage_permission, Toast.LENGTH_SHORT).show();
+            }
+            pendingDownloadPost = null;
+        }
+    }
+
+    private void downloadPost(Post post) {
+        String downloadLocation;
+        if (post.isNSFW() && mSharedPreferences.getBoolean(SharedPreferencesUtils.SAVE_NSFW_MEDIA_IN_DIFFERENT_FOLDER, false)) {
+            downloadLocation = mSharedPreferences.getString(SharedPreferencesUtils.NSFW_DOWNLOAD_LOCATION, "");
+        } else {
+            downloadLocation = mSharedPreferences.getString(SharedPreferencesUtils.VIDEO_DOWNLOAD_LOCATION, "");
+        }
+
+        if (downloadLocation == null || downloadLocation.isEmpty()) {
+            Toast.makeText(this, R.string.download_location_not_set, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String fileName = MediaFileNameUtils.getDownloadFileName(post, 0);
+
+        if (!post.isNormalVideo() || post.isTumblr()) {
+            JobInfo jobInfo = DownloadMediaService.constructJobInfo(this, 5000000, post, 0);
+            JobScheduler scheduler = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null) scheduler.schedule(jobInfo);
+        } else {
+            PersistableBundle extras = new PersistableBundle();
+            String dlUrl = post.getVideoDownloadUrl() != null ? post.getVideoDownloadUrl() : post.getVideoUrl();
+            extras.putString(DownloadRedditVideoService.EXTRA_VIDEO_URL, dlUrl != null ? dlUrl : "");
+            extras.putString(DownloadRedditVideoService.EXTRA_POST_ID, post.getId());
+            extras.putString(DownloadRedditVideoService.EXTRA_SUBREDDIT, post.getSubredditName());
+            extras.putInt(DownloadRedditVideoService.EXTRA_IS_NSFW, post.isNSFW() ? 1 : 0);
+            extras.putString(DownloadRedditVideoService.EXTRA_FILE_NAME, fileName);
+
+            JobInfo jobInfo = DownloadRedditVideoService.constructJobInfo(this, 5000000, extras);
+            JobScheduler scheduler = (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler != null) scheduler.schedule(jobInfo);
+        }
+        Toast.makeText(this, R.string.download_started, Toast.LENGTH_SHORT).show();
+    }
+
+    private void fetchVideos() {
+        final int capturedMode = currentMode;
+        if (modeLoading[capturedMode]) return;
+        modeLoading[capturedMode] = true;
+        final int requestGen = fetchGeneration[capturedMode];
+        if (capturedMode == currentMode) {
+            hideEmptyState();
+            progressBar.setVisibility(View.VISIBLE);
+        }
+
+        final boolean fetchSubscribed = (capturedMode == MODE_SUBSCRIBED);
         final String subreddit;
 
         if (lockedSubreddit != null) {
             subreddit = lockedSubreddit;
         } else if (!fetchSubscribed) {
             List<String> pool = new ArrayList<>();
-            if (currentMode == MODE_NSFW) {
+            if (capturedMode == MODE_NSFW) {
                 Map<String, List<String>> categoriesMap = NsfwCategoryManager.loadCategories(this, mSharedPreferences);
                 String selectedCategory = mSharedPreferences.getString(NsfwCategoryManager.PREF_SELECTED_CATEGORY_NAME, "All NSFW");
                 if (selectedCategory == null) selectedCategory = "All NSFW";
@@ -902,6 +1213,7 @@ public class ReelsActivity extends BaseActivity {
                     available.addAll(currentCategoryDeck);
                     Collections.shuffle(available);
                 } else if (available.isEmpty()) {
+                    categoryCooldownSet.clear();
                     available.addAll(currentCategoryDeck);
                     Collections.shuffle(available);
                 }
@@ -925,32 +1237,34 @@ public class ReelsActivity extends BaseActivity {
             subreddit = "popular"; // Fallback for anonymous subscribed feed
         }
 
-        String currentAfter = currentMode == MODE_NSFW ? nsfwAfter
-                : (currentMode == MODE_SUBSCRIBED ? subscribedAfter : sfwAfter);
+        String currentAfter = capturedMode == MODE_NSFW ? nsfwAfter
+                : (capturedMode == MODE_SUBSCRIBED ? subscribedAfter : sfwAfter);
 
-        String accountName = mCurrentAccountSharedPreferences.getString(
+        String acctName = mCurrentAccountSharedPreferences.getString(
                 SharedPreferencesUtils.ACCOUNT_NAME, Account.ANONYMOUS_ACCOUNT);
-        if (accountName == null) accountName = Account.ANONYMOUS_ACCOUNT;
+        if (acctName == null) acctName = Account.ANONYMOUS_ACCOUNT;
 
-        RedditAPI api = Account.ANONYMOUS_ACCOUNT.equals(accountName)
+        RedditAPI api = Account.ANONYMOUS_ACCOUNT.equals(acctName)
                 ? mRetrofit.create(RedditAPI.class)
                 : mOauthRetrofit.create(RedditAPI.class);
 
-        final String finalAccountName  = accountName;
+        final String finalAccountName  = acctName;
         final String finalSubreddit    = subreddit;
         final boolean hideSeenEnabled  = mSharedPreferences.getBoolean(PREF_HIDE_SEEN_REELS, false);
-        final int capturedMode         = currentMode;
         final SortType.Type sortType   = currentSortType;
         final SortType.Time sortTime   = currentSortTime;
-        final int countBeforeAdd       = getCurrentAdapter().getItemCount();
+        final ReelsAdapter targetAdapter = getAdapterForMode(capturedMode);
+        final Set<String> seenIdsSet   = getPostIdSetForMode(capturedMode);
+        final int countBeforeAdd       = targetAdapter.getItemCount();
 
+        Handler mainHandler = new Handler(Looper.getMainLooper());
         mExecutor.execute(() -> {
             try {
                 retrofit2.Response<String> response;
 
-                String accessToken = mCurrentAccountSharedPreferences.getString(
+                String token = mCurrentAccountSharedPreferences.getString(
                         SharedPreferencesUtils.ACCESS_TOKEN, null);
-                Map<String, String> oauthHeaders = APIUtils.getOAuthHeader(accessToken);
+                Map<String, String> oauthHeaders = APIUtils.getOAuthHeader(token);
 
                 if (fetchSubscribed && !Account.ANONYMOUS_ACCOUNT.equals(finalAccountName)) {
                     response = api.getBestPostsListenableFuture(
@@ -958,7 +1272,7 @@ public class ReelsActivity extends BaseActivity {
                 } else if (!Account.ANONYMOUS_ACCOUNT.equals(finalAccountName)) {
                     response = api.getSubredditBestPostsOauthListenableFuture(
                             finalSubreddit, sortType, sortTime, currentAfter, 100,
-                            APIUtils.getOAuthHeader(accessToken)).get();
+                            APIUtils.getOAuthHeader(token)).get();
                 } else {
                     response = api.getSubredditBestPostsListenableFuture(
                             finalSubreddit, sortType, sortTime, currentAfter, 100).get();
@@ -978,17 +1292,13 @@ public class ReelsActivity extends BaseActivity {
                     LinkedHashSet<Post> posts = ParsePost.parsePostsSync(response.body(), -1, filter, readList);
                     String newAfter = ParsePost.getLastItem(response.body());
 
-                    // Store pagination cursor
-                    if (capturedMode == MODE_NSFW)            nsfwAfter = newAfter;
-                    else if (capturedMode == MODE_SUBSCRIBED) subscribedAfter = newAfter;
-                    else                                       sfwAfter = newAfter;
-
                     List<Post> finalVideos = new ArrayList<>();
                     if (posts != null) {
                         Map<String, Integer> subCounts = new HashMap<>();
                         List<Post> validVideos = new ArrayList<>();
                         for (Post p : posts) {
                             if (p.getPostType() != Post.VIDEO_TYPE && p.getPostType() != Post.GIF_TYPE) continue;
+                            if (p.getPostType() == Post.GIF_TYPE && (p.getMp4Variant() == null || p.getMp4Variant().isEmpty())) continue;
 
                             // In subreddit-locked (immersive) mode, skip the SFW/NSFW filter
                             if (lockedSubreddit == null) {
@@ -1001,8 +1311,9 @@ public class ReelsActivity extends BaseActivity {
                                     SharedPreferences nsfwPrefs = getSharedPreferences(
                                             SharedPreferencesUtils.NSFW_AND_SPOILER_SHARED_PREFERENCES_FILE,
                                             MODE_PRIVATE);
-                                    boolean nsfwAllowed = nsfwPrefs.getBoolean(
-                                            finalAccountName + SharedPreferencesUtils.NSFW_BASE, false);
+                                    String nsfwKey = (Account.ANONYMOUS_ACCOUNT.equals(finalAccountName) ? "" : finalAccountName)
+                                            + SharedPreferencesUtils.NSFW_BASE;
+                                    boolean nsfwAllowed = nsfwPrefs.getBoolean(nsfwKey, false);
                                     if (!nsfwAllowed) continue;
                                 }
                             }
@@ -1010,64 +1321,101 @@ public class ReelsActivity extends BaseActivity {
                             // Hide-seen filter
                             if (hideSeenEnabled &&
                                     SeenPostsManager.hasSeen(mSharedPreferences, p.getId(), REELS_NAMESPACE)) continue;
-                                    
+
+                            // Deduplicate within current mode session
+                            if (!seenIdsSet.add(p.getId())) continue;
+
                             // Subreddit dominance limiter
                             String sub = p.getSubredditName() != null ? p.getSubredditName().toLowerCase() : "unknown";
-                            int count = subCounts.containsKey(sub) ? subCounts.get(sub) : 0;
+                            Integer existingCount = subCounts.get(sub);
+                            int count = existingCount != null ? existingCount : 0;
                             if (count < 5) {
                                 subCounts.put(sub, count + 1);
                                 validVideos.add(p);
                             }
                         }
-                        
+
                         // TRUE RANDOM SHUFFLE
                         Collections.shuffle(validVideos);
                         finalVideos.addAll(validVideos);
                     }
 
-                    new Handler(Looper.getMainLooper()).post(() -> {
-                        ReelsAdapter currentAdapter = getCurrentAdapter();
-                        currentAdapter.addPosts(finalVideos);
-                        isLoading = false;
-                        progressBar.setVisibility(View.GONE);
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed() || requestGen != fetchGeneration[capturedMode]) {
+                            return;
+                        }
+                        // Store pagination cursor only for matching generation
+                        if (capturedMode == MODE_NSFW)            nsfwAfter = newAfter;
+                        else if (capturedMode == MODE_SUBSCRIBED) subscribedAfter = newAfter;
+                        else                                       sfwAfter = newAfter;
 
-                        if (finalVideos.isEmpty() && newAfter != null) {
-                            // No matching videos on this page — fetch the next page
-                            fetchVideos();
-                        } else if (countBeforeAdd == 0 && !finalVideos.isEmpty()) {
-                            // First batch — kick off playback at position 0
-                            currentAdapter.playVideoAt(0);
+                        targetAdapter.addPosts(finalVideos);
+                        modeLoading[capturedMode] = false;
+                        if (capturedMode == currentMode) {
+                            progressBar.setVisibility(View.GONE);
+                        }
+
+                        if (finalVideos.isEmpty()) {
+                            emptyPageStreak[capturedMode]++;
+                            if (newAfter != null && emptyPageStreak[capturedMode] < MAX_EMPTY_PAGE_FETCHES) {
+                                fetchVideos();
+                            } else if (targetAdapter.getItemCount() == 0 && capturedMode == currentMode) {
+                                showEmptyState("No videos found", "Try switching modes, changing sort, or tapping retry");
+                            }
+                        } else {
+                            emptyPageStreak[capturedMode] = 0;
+                            if (capturedMode == currentMode) {
+                                hideEmptyState();
+                            }
+                            if (countBeforeAdd == 0 && capturedMode == currentMode) {
+                                targetAdapter.playVideoAt(0);
+                                detectAndApplyLandscapeMode(targetAdapter, 0);
+                            }
                         }
                     });
 
                 } else {
-                    new Handler(Looper.getMainLooper()).post(() -> {
-                        isLoading = false;
-                        progressBar.setVisibility(View.GONE);
+                    mainHandler.post(() -> {
+                        if (requestGen == fetchGeneration[capturedMode]) {
+                            modeLoading[capturedMode] = false;
+                            if (capturedMode == currentMode) {
+                                progressBar.setVisibility(View.GONE);
+                                if (targetAdapter.getItemCount() == 0) {
+                                    showEmptyState("Couldn't load videos", "Check your connection and tap retry");
+                                }
+                            }
+                        }
                     });
                 }
             } catch (Exception e) {
                 e.printStackTrace();
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    isLoading = false;
-                    progressBar.setVisibility(View.GONE);
+                mainHandler.post(() -> {
+                    if (requestGen == fetchGeneration[capturedMode]) {
+                        modeLoading[capturedMode] = false;
+                        if (capturedMode == currentMode) {
+                            progressBar.setVisibility(View.GONE);
+                            if (targetAdapter.getItemCount() == 0) {
+                                showEmptyState("Couldn't load videos", "Check your connection and tap retry");
+                            }
+                        }
+                    }
                 });
             }
         });
     }
 
-
-
     // ─────────────────────────────────────────────────────────────────────
     // Lifecycle
     // ─────────────────────────────────────────────────────────────────────
 
-
-
-
     @Override
     protected void onPause() {
         super.onPause();
+        if (landscapeRunnable != null) landscapeHandler.removeCallbacks(landscapeRunnable);
+        if (touchUnlockRunnable != null) {
+            landscapeHandler.removeCallbacks(touchUnlockRunnable);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        }
         ReelsAdapter current = getCurrentAdapter();
         if (current != null) current.pauseCurrentPlayer();
     }
@@ -1075,7 +1423,10 @@ public class ReelsActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        EventBus.getDefault().unregister(this);
         if (dwellRunnable != null) dwellHandler.removeCallbacks(dwellRunnable);
+        if (landscapeRunnable != null) landscapeHandler.removeCallbacks(landscapeRunnable);
+        if (touchUnlockRunnable != null) landscapeHandler.removeCallbacks(touchUnlockRunnable);
         if (sfwAdapter        != null) sfwAdapter.releasePlayers();
         if (subscribedAdapter != null) subscribedAdapter.releasePlayers();
         if (nsfwAdapter       != null) nsfwAdapter.releasePlayers();
@@ -1130,73 +1481,167 @@ public class ReelsActivity extends BaseActivity {
         }
     }
 
+    private void setBottomAppBarContentDescription(View view, int option) {
+        switch (option) {
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBSCRIPTIONS:
+                view.setContentDescription(getString(R.string.content_description_subscriptions));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_INBOX:
+                view.setContentDescription(getString(R.string.content_description_inbox));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_PROFILE:
+                view.setContentDescription(getString(R.string.content_description_profile));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_MULTIREDDITS:
+                view.setContentDescription(getString(R.string.content_description_multireddits));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REELS:
+                view.setContentDescription(getString(R.string.reels));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBMIT_POSTS:
+                view.setContentDescription(getString(R.string.content_description_submit_post));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REFRESH:
+                view.setContentDescription(getString(R.string.content_description_refresh));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_CHANGE_SORT_TYPE:
+                view.setContentDescription(getString(R.string.content_description_change_sort_type));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_CHANGE_POST_LAYOUT:
+                view.setContentDescription(getString(R.string.content_description_change_post_layout));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SEARCH:
+                view.setContentDescription(getString(R.string.content_description_search));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_SUBREDDIT:
+                view.setContentDescription(getString(R.string.content_description_go_to_subreddit));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_USER:
+                view.setContentDescription(getString(R.string.content_description_go_to_user));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_HIDE_READ_POSTS:
+                view.setContentDescription(getString(R.string.content_description_hide_read_posts));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_FILTER_POSTS:
+                view.setContentDescription(getString(R.string.content_description_filter_posts));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_UPVOTED:
+                view.setContentDescription(getString(R.string.content_description_upvoted));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_DOWNVOTED:
+                view.setContentDescription(getString(R.string.content_description_downvoted));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_HIDDEN:
+                view.setContentDescription(getString(R.string.content_description_hidden));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SAVED:
+                view.setContentDescription(getString(R.string.content_description_saved));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SHOW_THUMBNAIL_ON_THE_LEFT:
+                view.setContentDescription(getString(R.string.bottom_app_bar_option_toggle_thumbnail_side));
+                break;
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_TOP:
+            default:
+                view.setContentDescription(getString(R.string.content_description_go_to_top));
+                break;
+        }
+    }
+
     private void bottomAppBarOptionAction(int option) {
+        boolean isAnonymous = Account.ANONYMOUS_ACCOUNT.equals(accountName);
         switch (option) {
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBSCRIPTIONS: {
                 Intent intent = new Intent(this, SubscribedThingListingActivity.class);
                 startActivity(intent);
-                finish();
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_MULTIREDDITS: {
                 Intent intent = new Intent(this, SubscribedThingListingActivity.class);
                 intent.putExtra(SubscribedThingListingActivity.EXTRA_SHOW_MULTIREDDITS, true);
                 startActivity(intent);
-                finish();
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REELS: {
-                // Already in Reels
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_INBOX: {
-                Intent intent = new Intent(this, InboxActivity.class);
-                startActivity(intent);
-                finish();
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
+                startActivity(new Intent(this, InboxActivity.class));
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_PROFILE: {
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 Intent intent = new Intent(this, ViewUserDetailActivity.class);
                 intent.putExtra(ViewUserDetailActivity.EXTRA_USER_NAME_KEY, accountName);
                 startActivity(intent);
-                finish();
+                break;
+            }
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SUBMIT_POSTS: {
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
+                PostTypeBottomSheetFragment postTypeBottomSheetFragment = new PostTypeBottomSheetFragment();
+                postTypeBottomSheetFragment.show(getSupportFragmentManager(), postTypeBottomSheetFragment.getTag());
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_REFRESH: {
+                clearCurrentAdapter();
                 fetchVideos();
                 break;
             }
-            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SEARCH: {
-                Intent intent = new Intent(this, SearchActivity.class);
-                startActivity(intent);
-                finish();
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_CHANGE_SORT_TYPE: {
+                showSortPopup();
+                break;
+            }
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SEARCH:
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_SUBREDDIT:
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_USER: {
+                startActivity(new Intent(this, SearchActivity.class));
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_UPVOTED: {
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 Intent intent = new Intent(this, AccountPostsActivity.class);
                 intent.putExtra(AccountPostsActivity.EXTRA_USER_WHERE, PostPagingSource.USER_WHERE_UPVOTED);
                 startActivity(intent);
-                finish();
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_DOWNVOTED: {
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 Intent intent = new Intent(this, AccountPostsActivity.class);
                 intent.putExtra(AccountPostsActivity.EXTRA_USER_WHERE, PostPagingSource.USER_WHERE_DOWNVOTED);
                 startActivity(intent);
-                finish();
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_HIDDEN: {
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
                 Intent intent = new Intent(this, AccountPostsActivity.class);
                 intent.putExtra(AccountPostsActivity.EXTRA_USER_WHERE, PostPagingSource.USER_WHERE_HIDDEN);
                 startActivity(intent);
-                finish();
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SAVED: {
-                Intent intent = new Intent(ReelsActivity.this, AccountSavedThingActivity.class);
-                startActivity(intent);
-                finish();
+                if (isAnonymous) {
+                    Toast.makeText(this, R.string.login_first, Toast.LENGTH_SHORT).show();
+                    break;
+                }
+                startActivity(new Intent(ReelsActivity.this, AccountSavedThingActivity.class));
                 break;
             }
             case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_SHOW_THUMBNAIL_ON_THE_LEFT: {
@@ -1205,8 +1650,11 @@ public class ReelsActivity extends BaseActivity {
                 EventBus.getDefault().post(new ShowThumbnailOnTheLeftInCompactLayoutEvent(newValue));
                 break;
             }
+            case SharedPreferencesUtils.MAIN_ACTIVITY_BOTTOM_APP_BAR_OPTION_GO_TO_TOP:
             default: {
-                finish();
+                if (getCurrentAdapter().getItemCount() > 0) {
+                    viewPager.setCurrentItem(0, true);
+                }
                 break;
             }
         }

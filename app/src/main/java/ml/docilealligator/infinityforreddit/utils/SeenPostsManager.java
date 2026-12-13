@@ -7,6 +7,8 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Manages "seen posts" tracking with namespace support.
@@ -22,6 +24,7 @@ public class SeenPostsManager {
     // One ConcurrentHashMap per namespace
     private static final ConcurrentHashMap<String, ConcurrentHashMap<String, Long>> namespaces = new ConcurrentHashMap<>();
     private static final Set<String> initializedNamespaces = ConcurrentHashMap.newKeySet();
+    private static final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
 
     private static String keyFor(String namespace) {
         return KEY_DB_PREFIX + namespace;
@@ -55,15 +58,21 @@ public class SeenPostsManager {
     private static void saveNamespace(SharedPreferences prefs, String namespace) {
         ConcurrentHashMap<String, Long> map = namespaces.get(namespace);
         if (map == null) return;
-        try {
-            JSONObject json = new JSONObject();
-            for (Map.Entry<String, Long> entry : map.entrySet()) {
-                json.put(entry.getKey(), entry.getValue());
+        saveExecutor.execute(() -> {
+            try {
+                long cutoff = System.currentTimeMillis() - EXPIRY_MS;
+                JSONObject json = new JSONObject();
+                for (Map.Entry<String, Long> entry : map.entrySet()) {
+                    Long ts = entry.getValue();
+                    if (ts != null && ts >= cutoff) {
+                        json.put(entry.getKey(), ts);
+                    }
+                }
+                prefs.edit().putString(keyFor(namespace), json.toString()).apply();
+            } catch (JSONException e) {
+                e.printStackTrace();
             }
-            prefs.edit().putString(keyFor(namespace), json.toString()).apply();
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
+        });
     }
 
     // ─── Namespaced API ───

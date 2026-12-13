@@ -2,6 +2,7 @@
 <androidx.constraintlayout.widget.ConstraintLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/reels_root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@android:color/black">
@@ -15,22 +16,90 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Top gradient scrim for crisp top bar readability -->
+    <View
+        android:id="@+id/top_scrim_view"
+        android:layout_width="match_parent"
+        android:layout_height="120dp"
+        android:background="@drawable/reels_top_scrim"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Empty / network failure state -->
+    <LinearLayout
+        android:id="@+id/reels_empty_state_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:padding="24dp"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <ImageView
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:src="@drawable/ic_video_day_night_24dp"
+            app:tint="#99FFFFFF"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/reels_empty_title_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="No videos found"
+            android:textColor="@android:color/white"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/reels_empty_subtitle_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Try switching feeds or tapping retry"
+            android:textColor="#B3FFFFFF"
+            android:textSize="13sp"
+            android:gravity="center" />
+
+        <TextView
+            android:id="@+id/reels_empty_retry_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="Retry"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <ProgressBar
         android:id="@+id/reels_progress_bar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:indeterminateTint="@android:color/white"
         android:visibility="gone"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Top overlay: mode selector | category pill | sort chip | controls -->
+    <!-- Top overlay: back/locked-sub OR mode selector | category pill | sort chip | controls -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/top_overlay_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingTop="52dp"
+        android:paddingTop="44dp"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
         android:paddingBottom="10dp"
@@ -38,16 +107,55 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- Mode selector -->
+        <!-- Back button (visible in subreddit-locked mode) -->
+        <ImageView
+            android:id="@+id/locked_back_button"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:padding="7dp"
+            android:layout_marginEnd="8dp"
+            android:src="@drawable/ic_arrow_back_white_24dp"
+            android:background="@drawable/reels_glass_circle"
+            android:visibility="gone"
+            android:contentDescription="Back"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent" />
+
+        <!-- Locked subreddit label (visible in subreddit-locked mode) -->
+        <TextView
+            android:id="@+id/locked_subreddit_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="r/subreddit"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="@android:color/white"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:visibility="gone"
+            app:layout_constraintStart_toEndOf="@id/locked_back_button"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent" />
+
+        <!-- Mode selector pill -->
         <LinearLayout
             android:id="@+id/mode_selector_container"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="?attr/selectableItemBackground"
-            android:padding="6dp"
-            app:layout_constraintStart_toStartOf="parent"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="14dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            app:layout_constraintStart_toEndOf="@id/locked_subreddit_text"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintBottom_toBottomOf="parent">
 
@@ -56,11 +164,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="SFW"
-                android:textSize="18sp"
+                android:textSize="15sp"
                 android:textStyle="bold"
-                android:textColor="@android:color/white"
-                android:shadowColor="#80000000"
-                android:shadowRadius="4" />
+                android:textColor="@android:color/white" />
 
             <ImageView
                 android:layout_width="18dp"
@@ -75,16 +181,16 @@
             android:id="@+id/category_selector_container"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginEnd="10dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:visibility="gone"
-            android:background="@drawable/rounded_edit_text_background"
-            android:paddingStart="10dp"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="12dp"
             android:paddingEnd="8dp"
-            android:paddingTop="5dp"
-            android:paddingBottom="5dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             app:layout_constraintStart_toEndOf="@id/mode_selector_container"
             app:layout_constraintEnd_toStartOf="@id/sort_selector_container"
             app:layout_constraintTop_toTopOf="parent"
@@ -96,18 +202,17 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="All"
+                android:text="All NSFW"
                 android:textSize="13sp"
+                android:textStyle="bold"
                 android:maxLines="1"
                 android:ellipsize="end"
-                android:textColor="@android:color/white"
-                android:shadowColor="#80000000"
-                android:shadowRadius="4" />
+                android:textColor="@android:color/white" />
 
             <ImageView
                 android:layout_width="16dp"
                 android:layout_height="16dp"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:src="@drawable/ic_baseline_arrow_drop_down_24dp"
                 app:tint="@android:color/white" />
         </LinearLayout>
@@ -117,11 +222,15 @@
             android:id="@+id/sort_selector_container"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="10dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="?attr/selectableItemBackground"
-            android:padding="6dp"
+            android:background="@drawable/reels_glass_pill"
+            android:paddingStart="12dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             app:layout_constraintEnd_toStartOf="@id/right_controls_container"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintBottom_toBottomOf="parent"
@@ -133,10 +242,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Hot"
-                android:textSize="14sp"
-                android:textColor="@android:color/white"
-                android:shadowColor="#80000000"
-                android:shadowRadius="4" />
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:textColor="@android:color/white" />
 
             <ImageView
                 android:layout_width="16dp"
@@ -159,27 +267,27 @@
 
             <ImageView
                 android:id="@+id/refresh_button"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:padding="4dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:padding="8dp"
                 android:src="@drawable/ic_refresh_day_night_24dp"
                 app:tint="@android:color/white"
-                android:background="?attr/selectableItemBackgroundBorderless" />
+                android:background="@drawable/reels_glass_circle"
+                android:contentDescription="Refresh" />
 
             <ImageView
                 android:id="@+id/reels_settings_button"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:padding="4dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:padding="8dp"
                 android:layout_marginStart="8dp"
                 android:src="@drawable/ic_settings_day_night_24dp"
                 app:tint="@android:color/white"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/reels_glass_circle"
                 android:contentDescription="Reels Settings" />
         </LinearLayout>
 
     </androidx.constraintlayout.widget.ConstraintLayout>
-
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/reels_bottom_nav_card"
@@ -188,8 +296,8 @@
         android:layout_marginBottom="12dp"
         app:cardBackgroundColor="@android:color/black"
         app:cardCornerRadius="26dp"
-        app:cardElevation="8dp"
-        app:strokeColor="#333333"
+        app:cardElevation="10dp"
+        app:strokeColor="#2EFFFFFF"
         app:strokeWidth="1dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -205,4 +313,3 @@
     </com.google.android.material.card.MaterialCardView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>
-

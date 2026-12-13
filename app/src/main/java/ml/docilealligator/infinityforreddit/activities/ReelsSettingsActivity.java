@@ -1,13 +1,24 @@
 package ml.docilealligator.infinityforreddit.activities;
 
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.graphics.Insets;
+import androidx.core.view.OnApplyWindowInsetsListener;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.NestedScrollView;
+
+import com.google.android.material.appbar.AppBarLayout;
+import com.google.android.material.appbar.CollapsingToolbarLayout;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -23,6 +34,7 @@ import ml.docilealligator.infinityforreddit.Infinity;
 import ml.docilealligator.infinityforreddit.R;
 import ml.docilealligator.infinityforreddit.customtheme.CustomThemeWrapper;
 import ml.docilealligator.infinityforreddit.utils.NsfwCategoryManager;
+import ml.docilealligator.infinityforreddit.utils.Utils;
 
 
 /**
@@ -50,29 +62,66 @@ public class ReelsSettingsActivity extends BaseActivity {
     @Inject @Named("default")
     SharedPreferences mSharedPreferences;
 
+    @Inject @Named("current_account")
+    SharedPreferences mCurrentAccountSharedPreferences;
+
     @Inject
     CustomThemeWrapper mCustomThemeWrapper;
+
+    @Nullable private AppBarLayout appBarLayout;
+    @Nullable private CollapsingToolbarLayout collapsingToolbarLayout;
+    @Nullable private Toolbar toolbar;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         ((Infinity) getApplication()).getAppComponent().inject(this);
+        setImmersiveModeNotApplicableBelowAndroid16();
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_reels_settings);
 
+        appBarLayout = findViewById(R.id.appbar_layout_reels_settings);
+        collapsingToolbarLayout = findViewById(R.id.collapsing_toolbar_layout_reels_settings);
+        toolbar = findViewById(R.id.toolbar_reels_settings);
+        View rootView = findViewById(R.id.coordinator_layout_reels_settings);
+        NestedScrollView scrollView = findViewById(R.id.scroll_view_reels_settings);
+
+        applyCustomTheme();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (isChangeStatusBarIconColor() && appBarLayout != null) {
+                addOnOffsetChangedListener(appBarLayout);
+            }
+
+            if (isImmersiveInterfaceRespectForcedEdgeToEdge() && rootView != null && toolbar != null) {
+                ViewCompat.setOnApplyWindowInsetsListener(rootView, new OnApplyWindowInsetsListener() {
+                    @NonNull
+                    @Override
+                    public WindowInsetsCompat onApplyWindowInsets(@NonNull View v, @NonNull WindowInsetsCompat insets) {
+                        Insets allInsets = Utils.getInsets(insets, false, isForcedImmersiveInterface());
+
+                        setMargins(toolbar,
+                                allInsets.left,
+                                allInsets.top,
+                                allInsets.right,
+                                BaseActivity.IGNORE_MARGIN);
+
+                        if (scrollView != null) {
+                            scrollView.setPadding(allInsets.left, 0, allInsets.right, allInsets.bottom);
+                        }
+
+                        return insets;
+                    }
+                });
+            }
+        }
+
         // ── Toolbar ──────────────────────────────────────────────────────
-        Toolbar toolbar = findViewById(R.id.toolbar_reels_settings);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         }
-        toolbar.setNavigationOnClickListener(v -> finish());
-
-        if (isImmersiveInterfaceRespectForcedEdgeToEdge()) {
-            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content), (v, insets) -> {
-                androidx.core.graphics.Insets allInsets = ml.docilealligator.infinityforreddit.utils.Utils.getInsets(insets, false, isForcedImmersiveInterface());
-                setMargins(toolbar, allInsets.left, allInsets.top, allInsets.right, BaseActivity.IGNORE_MARGIN);
-                return insets;
-            });
+        if (toolbar != null) {
+            toolbar.setNavigationOnClickListener(v -> finish());
         }
 
         // ── Landscape mode radio buttons ──────────────────────────────────
@@ -156,7 +205,7 @@ public class ReelsSettingsActivity extends BaseActivity {
 
     private void showCategoryManagerMenu() {
         String[] options = {"Create New Custom Category", "Edit Subreddits in Category", "Delete Custom Category"};
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                 .setTitle("Manage NSFW Categories")
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
@@ -183,7 +232,7 @@ public class ReelsSettingsActivity extends BaseActivity {
         subsInput.setHint("Subreddits (comma-separated, e.g. gonewild, RealGirls)");
         layout.addView(subsInput);
 
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                 .setTitle("Create Custom Category")
                 .setView(layout)
                 .setPositiveButton("Create", (dialog, which) -> {
@@ -193,10 +242,12 @@ public class ReelsSettingsActivity extends BaseActivity {
                         String[] split = subsStr.split(",");
                         List<String> list = new ArrayList<>();
                         for (String s : split) {
-                            String trimmed = s.trim();
+                            String trimmed = NsfwCategoryManager.sanitizeSubreddit(s);
                             if (!trimmed.isEmpty()) list.add(trimmed);
                         }
-                        NsfwCategoryManager.saveCustomCategory(mSharedPreferences, name, list);
+                        if (!list.isEmpty()) {
+                            NsfwCategoryManager.saveCustomCategory(mSharedPreferences, name, list);
+                        }
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -208,7 +259,7 @@ public class ReelsSettingsActivity extends BaseActivity {
         List<String> names = new ArrayList<>(map.keySet());
         String[] items = names.toArray(new String[0]);
 
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                 .setTitle("Select Category to Edit")
                 .setItems(items, (dialog, which) -> {
                     String selectedName = items[which];
@@ -233,7 +284,7 @@ public class ReelsSettingsActivity extends BaseActivity {
         subsInput.setHint("Subreddits (comma-separated)");
         layout.addView(subsInput);
 
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                 .setTitle("Edit Subreddits: " + categoryName)
                 .setView(layout)
                 .setPositiveButton("Save", (dialog, which) -> {
@@ -241,13 +292,15 @@ public class ReelsSettingsActivity extends BaseActivity {
                     String[] split = subsStr.split(",");
                     List<String> list = new ArrayList<>();
                     for (String s : split) {
-                        String trimmed = s.trim();
+                        String trimmed = NsfwCategoryManager.sanitizeSubreddit(s);
                         if (!trimmed.isEmpty()) list.add(trimmed);
                     }
-                    if (categoryName.startsWith("⭐ ")) {
-                        NsfwCategoryManager.saveCustomCategory(mSharedPreferences, categoryName.substring(2), list);
-                    } else {
-                        NsfwCategoryManager.saveCategoryOverride(mSharedPreferences, categoryName, list);
+                    if (!list.isEmpty()) {
+                        if (categoryName.startsWith("⭐ ")) {
+                            NsfwCategoryManager.saveCustomCategory(mSharedPreferences, categoryName.substring(2), list);
+                        } else {
+                            NsfwCategoryManager.saveCategoryOverride(mSharedPreferences, categoryName, list);
+                        }
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -261,7 +314,7 @@ public class ReelsSettingsActivity extends BaseActivity {
             if (k.startsWith("⭐ ")) customNames.add(k);
         }
         if (customNames.isEmpty()) {
-            new MaterialAlertDialogBuilder(this)
+            new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                     .setTitle("Delete Custom Category")
                     .setMessage("No custom categories created yet.")
                     .setPositiveButton("OK", null)
@@ -270,7 +323,7 @@ public class ReelsSettingsActivity extends BaseActivity {
         }
 
         String[] items = customNames.toArray(new String[0]);
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
                 .setTitle("Select Custom Category to Delete")
                 .setItems(items, (dialog, which) -> {
                     NsfwCategoryManager.deleteCustomCategory(mSharedPreferences, items[which]);
@@ -295,7 +348,7 @@ public class ReelsSettingsActivity extends BaseActivity {
 
     @Override
     public SharedPreferences getCurrentAccountSharedPreferences() {
-        return mSharedPreferences;
+        return mCurrentAccountSharedPreferences;
     }
 
     @Override
@@ -305,6 +358,8 @@ public class ReelsSettingsActivity extends BaseActivity {
 
     @Override
     protected void applyCustomTheme() {
-        // Inherits app theme automatically
+        if (appBarLayout != null && collapsingToolbarLayout != null && toolbar != null) {
+            applyAppBarLayoutAndCollapsingToolbarLayoutAndToolbarTheme(appBarLayout, collapsingToolbarLayout, toolbar);
+        }
     }
 }
