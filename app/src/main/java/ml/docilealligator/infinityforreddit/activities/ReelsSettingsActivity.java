@@ -24,6 +24,7 @@ import javax.inject.Inject;
 import javax.inject.Named;
 
 import android.widget.EditText;
+import android.widget.TextView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import ml.docilealligator.infinityforreddit.Infinity;
 import ml.docilealligator.infinityforreddit.R;
 import ml.docilealligator.infinityforreddit.customtheme.CustomThemeWrapper;
 import ml.docilealligator.infinityforreddit.utils.NsfwCategoryManager;
+import ml.docilealligator.infinityforreddit.utils.ReelsPreferencesManager;
 import ml.docilealligator.infinityforreddit.utils.Utils;
 
 
@@ -52,6 +54,7 @@ public class ReelsSettingsActivity extends BaseActivity {
     public static final String PREF_AUTO_ADVANCE      = "reels_auto_advance";
     public static final String PREF_QUALITY_HD        = "reels_quality_hd";
     public static final String PREF_SHOW_SEEKBAR      = "reels_show_seekbar";
+    public static final String PREF_AUTO_HIDE_CONTROLS = "reels_auto_hide_controls";
     public static final String PREF_SPEED_UP_MULTIPLIER = "reels_speed_up_multiplier";
     public static final String PREF_HIDE_SEEN_REELS   = "hide_seen_posts_in_reels";
 
@@ -162,6 +165,12 @@ public class ReelsSettingsActivity extends BaseActivity {
         showSeekbarSwitch.setOnCheckedChangeListener((btn, checked) ->
                 mSharedPreferences.edit().putBoolean(PREF_SHOW_SEEKBAR, checked).apply());
 
+        // ── Auto-hide controls ────────────────────────────────────────────
+        SwitchCompat autoHideSwitch = findViewById(R.id.auto_hide_controls_switch);
+        autoHideSwitch.setChecked(mSharedPreferences.getBoolean(PREF_AUTO_HIDE_CONTROLS, false));
+        autoHideSwitch.setOnCheckedChangeListener((btn, checked) ->
+                mSharedPreferences.edit().putBoolean(PREF_AUTO_HIDE_CONTROLS, checked).apply());
+
         // ── Speed Up Multiplier ───────────────────────────────────────────
         LinearLayout speedUpContainer = findViewById(R.id.speed_up_container);
         android.widget.TextView speedUpTextView = findViewById(R.id.speed_up_text_view);
@@ -202,6 +211,52 @@ public class ReelsSettingsActivity extends BaseActivity {
         // ── Manage Categories ─────────────────────────────────────────────
         LinearLayout manageCategoriesContainer = findViewById(R.id.manage_categories_container);
         manageCategoriesContainer.setOnClickListener(v -> showCategoryManagerMenu());
+
+        // ── Blocked Subreddits ────────────────────────────────────────────
+        LinearLayout blockedSubredditsContainer = findViewById(R.id.blocked_subreddits_container);
+        TextView blockedSubredditsSubtitle = findViewById(R.id.blocked_subreddits_subtitle);
+        updateBlockedSubredditsSummary(blockedSubredditsSubtitle);
+        blockedSubredditsContainer.setOnClickListener(v -> showBlockedSubredditsDialog(blockedSubredditsSubtitle));
+    }
+
+    private void updateBlockedSubredditsSummary(TextView subtitle) {
+        int count = ReelsPreferencesManager.getBlockedSubreddits(mSharedPreferences).size();
+        if (count == 0) {
+            subtitle.setText("No blocked subreddits");
+        } else if (count == 1) {
+            subtitle.setText("1 blocked subreddit (tap to manage)");
+        } else {
+            subtitle.setText(count + " blocked subreddits (tap to manage)");
+        }
+    }
+
+    private void showBlockedSubredditsDialog(TextView subtitle) {
+        List<String> blocked = ReelsPreferencesManager.getBlockedSubredditsDisplayList(mSharedPreferences);
+        if (blocked.isEmpty()) {
+            new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
+                    .setTitle("Blocked Subreddits")
+                    .setMessage("No subreddits are blocked yet. You can hide any subreddit from the More menu or by swiping left in Gooning Mode.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        String[] labels = new String[blocked.size()];
+        for (int i = 0; i < blocked.size(); i++) {
+            labels[i] = "Unblock r/" + blocked.get(i);
+        }
+        new MaterialAlertDialogBuilder(this, R.style.MaterialAlertDialogTheme)
+                .setTitle("Blocked Subreddits (" + blocked.size() + ")")
+                .setItems(labels, (dialog, which) -> {
+                    ReelsPreferencesManager.unblockSubreddit(mSharedPreferences, blocked.get(which));
+                    updateBlockedSubredditsSummary(subtitle);
+                    showBlockedSubredditsDialog(subtitle);
+                })
+                .setNeutralButton("Clear All", (dialog, which) -> {
+                    ReelsPreferencesManager.clearBlockedSubreddits(mSharedPreferences);
+                    updateBlockedSubredditsSummary(subtitle);
+                })
+                .setPositiveButton("Done", null)
+                .show();
     }
 
     private void showCategoryManagerMenu() {

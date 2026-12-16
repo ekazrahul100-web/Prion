@@ -2,30 +2,27 @@ package ml.docilealligator.infinityforreddit.adapters;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.transition.TransitionManager;
 import android.view.GestureDetector;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.SeekBar;
-import android.os.Handler;
-import android.os.Looper;
-
-import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
-import jp.wasabeef.glide.transformations.BlurTransformation;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
-import androidx.preference.PreferenceManager;
-
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -47,22 +44,29 @@ import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
+import com.bumptech.glide.request.RequestOptions;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Executor;
 
 import javax.inject.Provider;
 
+import jp.wasabeef.glide.transformations.BlurTransformation;
 import ml.docilealligator.infinityforreddit.FetchVideoLinkListener;
 import ml.docilealligator.infinityforreddit.R;
 import ml.docilealligator.infinityforreddit.activities.ReelsSettingsActivity;
-import ml.docilealligator.infinityforreddit.apis.RedgifsAPI;
 import ml.docilealligator.infinityforreddit.apis.StreamableAPI;
 import ml.docilealligator.infinityforreddit.post.FetchStreamableVideo;
 import ml.docilealligator.infinityforreddit.post.Post;
@@ -73,8 +77,6 @@ import ml.docilealligator.infinityforreddit.utils.Utils;
 import okhttp3.OkHttpClient;
 import retrofit2.Retrofit;
 
-
-
 public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHolder> {
 
     public interface InteractionListener {
@@ -84,13 +86,20 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         void onSave(Post post, int position, boolean previousSaved);
         void onShare(Post post);
         default void onDownload(Post post, int position) {}
-        /** Called when the user taps "View post" or swipes left. */
+        /** Called when the user taps "Open full post" or swipes left in Standard Mode. */
         void onOpenPost(Post post);
         void onSubredditClick(String subredditName);
         boolean isLoggedIn();
         void onLoginRequired();
         default void onVideoSizeDetected(int position, int width, int height) {}
         default void onVideoPlaybackFailed(Post post, int position) {}
+        default void onMoreClick(Post post, int position) {}
+        default void onGooningBookmark(Post post, int position) {}
+        default void onSkipAndMuteSubreddit(Post post, int position) {}
+        default void onMinimalHudToggleRequested() {}
+        default void onTwoFingerTap() {}
+        default void onActiveWatchTick(long deltaMs, boolean clipCompleted) {}
+        default void onSavorLockChanged(boolean savorLocked) {}
     }
 
     public static final String PAYLOAD_VOTE_SAVE = "payload_vote_save";
@@ -101,26 +110,33 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     public static final String PAYLOAD_PLAYER_ATTACHED = "payload_player_attached";
     public static final String PAYLOAD_MUTE = "payload_mute";
     public static final String PAYLOAD_PLAYER_STATE = "payload_player_state";
+    public static final String PAYLOAD_CHROME_MODE = "payload_chrome_mode";
+    public static final String PAYLOAD_FIRST_FRAME = "payload_first_frame";
 
-    private static final int COLOR_UPVOTED   = 0xFFFF8B60;
-    private static final int COLOR_DOWNVOTED  = 0xFF9494FF;
-    private static final int COLOR_SAVED      = 0xFFFFEB3B;
-    private static final int COLOR_DEFAULT    = 0xFFFFFFFF;
+    private static final int COLOR_UPVOTED = 0xFFFF8B60;
+    private static final int COLOR_DOWNVOTED = 0xFF9494FF;
+    private static final int COLOR_SAVED = 0xFFFFEB3B;
+    private static final int COLOR_DEFAULT = 0xFFFFFFFF;
 
-    /** Minimum horizontal swipe velocity (px/s) to trigger open-post. */
     private static final int SWIPE_VELOCITY_THRESHOLD = 500;
-    /** Minimum horizontal distance (px) to be considered a swipe. */
     private static final int SWIPE_DISTANCE_THRESHOLD = 80;
+    private static final long SHORT_CLIP_THRESHOLD_MS = 5000L;
 
     private final Context context;
     private final InteractionListener listener;
     private final List<Post> posts = new ArrayList<>();
     private final Map<String, Long> stableIds = new HashMap<>();
+    private final Random random = new Random();
     private long nextStableId = 1L;
     private boolean showBottomNav = false;
     private int insetLeft = 0;
     private int insetRight = 0;
     private int insetBottom = 0;
+
+    private boolean isImmersiveMode = false;
+    private boolean isGooningMode = false;
+    private boolean controlsHidden = false;
+    private boolean isSavorLocked = false;
 
     private int currentPlayingPosition = -1;
     private boolean userPaused = false;
@@ -130,6 +146,8 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     private final Set<Integer> bufferingPositions = new HashSet<>();
     private final Set<Integer> failedPositions = new HashSet<>();
     private final Set<Integer> triedFallbackPositions = new HashSet<>();
+    private final Set<Integer> renderedFirstFramePositions = new HashSet<>();
+    private final Map<Integer, Integer> shortClipLoopsDone = new HashMap<>();
     private boolean isMuted = false;
 
     @Nullable private DataSource.Factory cachedDataSourceFactory;
@@ -138,9 +156,7 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     @Nullable private Executor executor;
     @Nullable private SharedPreferences currentAccountSharedPreferences;
 
-    /** Per-position resize mode (AspectRatioFrameLayout.RESIZE_MODE_*). Default: FIXED_WIDTH. */
     private final Map<Integer, Integer> resizeModes = new HashMap<>();
-    /** Per-position auto-advance callbacks (called when video ends). */
     private final Map<Integer, Runnable> autoAdvanceListeners = new HashMap<>();
 
     public ReelsAdapter(Context context, InteractionListener listener) {
@@ -201,6 +217,65 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         }
     }
 
+    public void setChromeModes(boolean immersiveMode, boolean gooningMode, boolean controlsHidden) {
+        this.isImmersiveMode = immersiveMode;
+        this.isGooningMode = gooningMode;
+        this.controlsHidden = controlsHidden;
+        if (!gooningMode) {
+            this.isSavorLocked = false;
+        }
+        if (!posts.isEmpty()) {
+            notifyItemRangeChanged(0, posts.size(), PAYLOAD_CHROME_MODE);
+        }
+    }
+
+    public void setSavorLocked(boolean locked) {
+        if (this.isSavorLocked != locked) {
+            this.isSavorLocked = locked;
+            listener.onSavorLockChanged(locked);
+            if (!posts.isEmpty() && currentPlayingPosition >= 0 && currentPlayingPosition < posts.size()) {
+                notifyItemChanged(currentPlayingPosition, PAYLOAD_CHROME_MODE);
+            }
+        }
+    }
+
+    public boolean isSavorLocked() {
+        return isSavorLocked;
+    }
+
+    public boolean toggleQuality() {
+        SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
+        boolean isHd = sp.getBoolean(ReelsSettingsActivity.PREF_QUALITY_HD, true);
+        boolean newHd = !isHd;
+        sp.edit().putBoolean(ReelsSettingsActivity.PREF_QUALITY_HD, newHd).apply();
+
+        for (Map.Entry<Integer, ExoPlayer> entry : players.entrySet()) {
+            ExoPlayer p = entry.getValue();
+            if (p == null) continue;
+            applyQualityToPlayer(p, newHd);
+            Integer pPosObj = entry.getKey();
+            if (pPosObj == null) continue;
+            int pPos = pPosObj;
+            String curUrl = playerUrls.get(pPos);
+            if (curUrl != null && !curUrl.contains(".m3u8")) {
+                String newUrl = getQualityAdjustedUrl(curUrl, newHd);
+                if (newUrl != null && !newUrl.equals(curUrl)) {
+                    long resumePos = p.getCurrentPosition();
+                    boolean wasPlaying = p.getPlayWhenReady();
+                    playerUrls.put(pPos, newUrl);
+                    p.setMediaSource(buildMediaSource(newUrl));
+                    p.prepare();
+                    p.seekTo(resumePos);
+                    p.setPlayWhenReady(wasPlaying);
+                }
+            }
+        }
+        if (!posts.isEmpty()) {
+            notifyItemRangeChanged(0, posts.size(), PAYLOAD_QUALITY);
+        }
+        return newHd;
+    }
+
     public void setSystemInsets(int left, int right, int bottom) {
         if (this.insetLeft != left || this.insetRight != right || this.insetBottom != bottom) {
             this.insetLeft = left;
@@ -259,10 +334,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         }
     }
 
-    /**
-     * Apply a resize mode to the PlayerView at [position] immediately.
-     * The mode is stored so it survives rebinds.
-     */
     public void setResizeMode(int resizeMode, int position) {
         Integer prev = resizeModes.get(position);
         if (prev != null && prev == resizeMode) return;
@@ -272,10 +343,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         }
     }
 
-    /**
-     * Register a callback that fires when the video at [position] finishes playing.
-     * Used for auto-advance.
-     */
     public void setAutoAdvanceListener(int position, @Nullable Runnable callback) {
         if (callback == null) {
             autoAdvanceListeners.remove(position);
@@ -288,6 +355,65 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         int start = posts.size();
         posts.addAll(newPosts);
         notifyItemRangeInserted(start, newPosts.size());
+    }
+
+    public List<String> getTailSubreddits(int count) {
+        List<String> tail = new ArrayList<>();
+        if (posts.isEmpty() || count <= 0) return tail;
+        int start = Math.max(0, posts.size() - count);
+        for (int i = start; i < posts.size(); i++) {
+            String sub = posts.get(i).getSubredditName();
+            if (sub != null && !sub.isEmpty()) {
+                tail.add(sub);
+            }
+        }
+        return tail;
+    }
+
+    /**
+     * Purges any upcoming posts strictly after [afterPosition] belonging to [subredditName],
+     * releasing preloaded players strictly past [afterPosition] so queue indices stay consistent.
+     */
+    public int removeSubredditPostsAfter(int afterPosition, @Nullable String subredditName) {
+        if (subredditName == null || subredditName.trim().isEmpty()) return 0;
+        String target = subredditName.trim().toLowerCase();
+
+        // Release any preloaded players past afterPosition so shifted indices rebind cleanly
+        Iterator<Map.Entry<Integer, ExoPlayer>> it = players.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Integer, ExoPlayer> entry = it.next();
+            Integer pos = entry.getKey();
+            if (pos != null && pos > afterPosition) {
+                ExoPlayer p = entry.getValue();
+                if (p != null) {
+                    p.stop();
+                    p.release();
+                }
+                playerUrls.remove(pos);
+                resolvingPositions.remove(pos);
+                bufferingPositions.remove(pos);
+                failedPositions.remove(pos);
+                triedFallbackPositions.remove(pos);
+                renderedFirstFramePositions.remove(pos);
+                shortClipLoopsDone.remove(pos);
+                autoAdvanceListeners.remove(pos);
+                it.remove();
+            }
+        }
+
+        int removed = 0;
+        for (int i = posts.size() - 1; i > afterPosition; i--) {
+            String sub = posts.get(i).getSubredditName();
+            if (sub != null && sub.trim().equalsIgnoreCase(target)) {
+                posts.remove(i);
+                resizeModes.remove(i);
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            notifyDataSetChanged();
+        }
+        return removed;
     }
 
     @Nullable
@@ -311,6 +437,8 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         bufferingPositions.clear();
         failedPositions.clear();
         triedFallbackPositions.clear();
+        renderedFirstFramePositions.clear();
+        shortClipLoopsDone.clear();
     }
 
     public void clear() {
@@ -321,6 +449,7 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         autoAdvanceListeners.clear();
         currentPlayingPosition = -1;
         userPaused = false;
+        isSavorLocked = false;
         notifyDataSetChanged();
     }
 
@@ -341,8 +470,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         for (Object payload : payloads) {
             if (PAYLOAD_VOTE_SAVE.equals(payload)) {
                 updateVoteUI(holder, post);
-                updateSaveUI(holder, post);
-                holder.commentsCountText.setText(Utils.getNVotes(false, post.getNComments()));
             } else if (PAYLOAD_RESIZE_MODE.equals(payload)) {
                 Integer storedResize = resizeModes.get(position);
                 int resizeMode = storedResize != null
@@ -360,10 +487,16 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 if (holder.playerView.getPlayer() != existingPlayer) {
                     holder.playerView.setPlayer(existingPlayer);
                 }
+                syncPlayerFadeAlpha(holder, position, existingPlayer);
                 updatePlayerStateUI(holder, position, existingPlayer);
                 syncSeekBarToPlayer(holder, existingPlayer);
             } else if (PAYLOAD_PLAYER_STATE.equals(payload)) {
                 updatePlayerStateUI(holder, position, players.get(position));
+            } else if (PAYLOAD_CHROME_MODE.equals(payload)) {
+                applyChromeVisibility(holder, position, true);
+            } else if (PAYLOAD_FIRST_FRAME.equals(payload)) {
+                holder.playerView.animate().cancel();
+                holder.playerView.animate().alpha(1f).setDuration(150).start();
             }
         }
     }
@@ -379,14 +512,14 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         holder.authorText.setText("u/" + post.getAuthor());
         holder.commentsCountText.setText(Utils.getNVotes(false, post.getNComments()));
 
+        loadSubredditIcon(holder, post);
         loadAmbientBackdrop(holder, post);
         updateVoteUI(holder, post);
-        updateSaveUI(holder, post);
 
         ExoPlayer existingPlayer = players.get(position);
         holder.playerView.setPlayer(existingPlayer);
+        syncPlayerFadeAlpha(holder, position, existingPlayer);
 
-        // Apply stored resize mode (set by ReelsActivity based on landscape mode setting)
         Integer storedResize = resizeModes.get(position);
         int resizeMode = storedResize != null
                 ? storedResize
@@ -395,6 +528,7 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
 
         boolean showPause = (position == currentPlayingPosition) && userPaused;
         holder.pauseIndicator.setVisibility(showPause ? View.VISIBLE : View.GONE);
+        holder.pauseIndicator.setAlpha(showPause ? 1f : 0f);
         holder.speedUpPill.setVisibility(View.GONE);
         holder.scrubTimePill.setVisibility(View.GONE);
         holder.muteButton.setImageResource(isMuted ? R.drawable.ic_mute_24dp : R.drawable.ic_unmute_24dp);
@@ -402,15 +536,36 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         updatePlayerStateUI(holder, position, existingPlayer);
         applySettingsUI(holder);
         applyLayoutMetrics(holder);
+        applyChromeVisibility(holder, position, false);
         syncSeekBarToPlayer(holder, existingPlayer);
     }
 
+    private void syncPlayerFadeAlpha(@NonNull ReelViewHolder holder, int position, @Nullable ExoPlayer player) {
+        holder.playerView.animate().cancel();
+        boolean ready = renderedFirstFramePositions.contains(position)
+                || (player != null && player.getPlaybackState() == Player.STATE_READY && player.getVideoSize().width > 0);
+        holder.playerView.setAlpha(ready ? 1f : 0f);
+    }
+
+    private void loadSubredditIcon(@NonNull ReelViewHolder holder, @NonNull Post post) {
+        String iconUrl = post.getSubredditIconUrl();
+        if (iconUrl != null && !iconUrl.isEmpty() && iconUrl.startsWith("http")) {
+            Glide.with(holder.subredditIconImage)
+                    .load(iconUrl)
+                    .apply(RequestOptions.circleCropTransform())
+                    .placeholder(R.drawable.subreddit_default_icon)
+                    .error(R.drawable.subreddit_default_icon)
+                    .into(holder.subredditIconImage);
+        } else {
+            Glide.with(holder.subredditIconImage).clear(holder.subredditIconImage);
+            holder.subredditIconImage.setImageResource(R.drawable.subreddit_default_icon);
+        }
+    }
+
     private void loadAmbientBackdrop(@NonNull ReelViewHolder holder, @NonNull Post post) {
-        if (holder.ambientBackdropImage == null) return;
         String previewUrl = null;
         ArrayList<Post.Preview> previews = post.getPreviews();
         if (previews != null && !previews.isEmpty()) {
-            // Pick a smaller resolution when available for fast blurred backdrop rendering
             int idx = Math.min(2, previews.size() - 1);
             previewUrl = previews.get(idx).getPreviewUrl();
             if (previewUrl == null || previewUrl.isEmpty()) {
@@ -435,6 +590,53 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         }
     }
 
+    private void applyChromeVisibility(@NonNull ReelViewHolder holder, int position, boolean animate) {
+        boolean hideOverlays = isGooningMode || isImmersiveMode || controlsHidden;
+        SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
+        boolean showSeekPref = sp.getBoolean(ReelsSettingsActivity.PREF_SHOW_SEEKBAR, true);
+
+        boolean showBottomUi = !hideOverlays;
+        boolean showSeek = !isGooningMode && !isImmersiveMode && !controlsHidden && showSeekPref;
+
+        setViewVisibilityAnimated(holder.infoContainer, showBottomUi, animate);
+        setViewVisibilityAnimated(holder.actionsContainer, showBottomUi, animate);
+        setViewVisibilityAnimated(holder.bottomScrim, showBottomUi, animate);
+        setViewVisibilityAnimated(holder.seekBar, showSeek, animate);
+
+        boolean showSavorPill = isGooningMode && isSavorLocked && position == currentPlayingPosition;
+        if (holder.savorLockPill != null) {
+            holder.savorLockPill.setVisibility(showSavorPill ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void setViewVisibilityAnimated(@Nullable View v, boolean visible, boolean animate) {
+        if (v == null) return;
+        v.animate().cancel();
+        if (visible) {
+            if (v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.99f) {
+                v.setVisibility(View.VISIBLE);
+                if (animate) {
+                    v.animate().alpha(1f).setDuration(200).start();
+                } else {
+                    v.setAlpha(1f);
+                }
+            }
+        } else {
+            if (v.getVisibility() == View.VISIBLE) {
+                if (animate) {
+                    v.animate().alpha(0f).setDuration(200).withEndAction(() -> {
+                        if (v.getAlpha() <= 0.05f) {
+                            v.setVisibility(View.GONE);
+                        }
+                    }).start();
+                } else {
+                    v.setAlpha(0f);
+                    v.setVisibility(View.GONE);
+                }
+            }
+        }
+    }
+
     private void updatePlayerStateUI(@NonNull ReelViewHolder holder, int position, @Nullable ExoPlayer player) {
         boolean isFailed = failedPositions.contains(position);
         boolean isBuffering = !isFailed && (resolvingPositions.contains(position)
@@ -445,7 +647,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     }
 
     private void syncSeekBarToPlayer(@NonNull ReelViewHolder holder, @Nullable ExoPlayer player) {
-        if (holder.seekBar == null) return;
         if (player != null) {
             long duration = player.getDuration();
             if (duration > 0) {
@@ -459,26 +660,24 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     }
 
     private void applySettingsUI(@NonNull ReelViewHolder holder) {
+        if (isGooningMode || isImmersiveMode || controlsHidden) {
+            holder.seekBar.setVisibility(View.GONE);
+            return;
+        }
         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
-        boolean isHd = sp.getBoolean(ReelsSettingsActivity.PREF_QUALITY_HD, true);
-        if (holder.qualityButton != null) {
-            holder.qualityButton.setText(isHd ? "HD" : "SD");
-        }
         boolean showSeekbar = sp.getBoolean(ReelsSettingsActivity.PREF_SHOW_SEEKBAR, true);
-        if (holder.seekBar != null) {
-            holder.seekBar.setVisibility(showSeekbar ? View.VISIBLE : View.GONE);
-        }
+        holder.seekBar.setVisibility(showSeekbar ? View.VISIBLE : View.GONE);
     }
 
     private void applyLayoutMetrics(@NonNull ReelViewHolder holder) {
         boolean isLandscape = context.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         boolean isNavVisible = showBottomNav && !isLandscape;
         float density = context.getResources().getDisplayMetrics().density;
-        int navOffsetPx = isNavVisible ? (int) (64 * density) : 0;
+        int navOffsetPx = isNavVisible ? (int) (70 * density) : 0;
 
-        if (holder.seekBar != null && holder.seekBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+        if (holder.seekBar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) holder.seekBar.getLayoutParams();
-            int targetBottom = (int) (6 * density) + navOffsetPx + insetBottom;
+            int targetBottom = (int) (8 * density) + navOffsetPx + insetBottom;
             int targetStart = (int) (14 * density) + insetLeft;
             int targetEnd = (int) (14 * density) + insetRight;
             if (p.bottomMargin != targetBottom || p.getMarginStart() != targetStart || p.getMarginEnd() != targetEnd) {
@@ -488,9 +687,9 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 holder.seekBar.setLayoutParams(p);
             }
         }
-        if (holder.infoContainer != null && holder.infoContainer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+        if (holder.infoContainer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) holder.infoContainer.getLayoutParams();
-            int targetBottom = (int) (28 * density) + navOffsetPx + insetBottom;
+            int targetBottom = (int) (30 * density) + navOffsetPx + insetBottom;
             int targetStart = (int) (16 * density) + insetLeft;
             if (p.bottomMargin != targetBottom || p.getMarginStart() != targetStart) {
                 p.bottomMargin = targetBottom;
@@ -498,9 +697,9 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 holder.infoContainer.setLayoutParams(p);
             }
         }
-        if (holder.actionsContainer != null && holder.actionsContainer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+        if (holder.actionsContainer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) holder.actionsContainer.getLayoutParams();
-            int targetBottom = (int) ((isLandscape ? 8 : 28) * density) + navOffsetPx + insetBottom;
+            int targetBottom = (int) ((isLandscape ? 10 : 30) * density) + navOffsetPx + insetBottom;
             int targetEnd = (int) (14 * density) + insetRight;
             if (p.bottomMargin != targetBottom || p.getMarginEnd() != targetEnd) {
                 p.bottomMargin = targetBottom;
@@ -508,45 +707,41 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 holder.actionsContainer.setLayoutParams(p);
             }
 
-            int iconSizePx = (int) ((isLandscape ? 30 : 40) * density);
-            int iconPadPx = (int) ((isLandscape ? 5 : 8) * density);
-            int muteSizePx = (int) ((isLandscape ? 30 : 38) * density);
+            int iconSizePx = (int) ((isLandscape ? 32 : 40) * density);
+            int iconPadPx = (int) ((isLandscape ? 6 : 8) * density);
+            int muteSizePx = (int) ((isLandscape ? 32 : 36) * density);
             ImageView[] actionIcons = new ImageView[]{
-                holder.upvoteButton, holder.downvoteButton, holder.commentsButton,
-                holder.saveButton, holder.shareButton, holder.downloadButton
+                    holder.upvoteButton, holder.downvoteButton, holder.commentsButton,
+                    holder.shareButton, holder.moreButton
             };
             for (ImageView iv : actionIcons) {
-                if (iv != null) {
-                    ViewGroup.LayoutParams lp = iv.getLayoutParams();
-                    if (lp.width != iconSizePx || lp.height != iconSizePx) {
-                        lp.width = iconSizePx;
-                        lp.height = iconSizePx;
-                        iv.setLayoutParams(lp);
-                    }
-                    if (iv.getPaddingTop() != iconPadPx) {
-                        iv.setPadding(iconPadPx, iconPadPx, iconPadPx, iconPadPx);
-                    }
+                ViewGroup.LayoutParams lp = iv.getLayoutParams();
+                if (lp.width != iconSizePx || lp.height != iconSizePx) {
+                    lp.width = iconSizePx;
+                    lp.height = iconSizePx;
+                    iv.setLayoutParams(lp);
+                }
+                if (iv.getPaddingTop() != iconPadPx) {
+                    iv.setPadding(iconPadPx, iconPadPx, iconPadPx, iconPadPx);
                 }
             }
-            if (holder.muteButton != null) {
-                ViewGroup.LayoutParams lp = holder.muteButton.getLayoutParams();
-                if (lp.width != muteSizePx || lp.height != muteSizePx) {
-                    lp.width = muteSizePx;
-                    lp.height = muteSizePx;
-                    holder.muteButton.setLayoutParams(lp);
-                }
-                if (holder.muteButton.getPaddingTop() != iconPadPx) {
-                    holder.muteButton.setPadding(iconPadPx, iconPadPx, iconPadPx, iconPadPx);
-                }
+            ViewGroup.LayoutParams muteLp = holder.muteButton.getLayoutParams();
+            if (muteLp.width != muteSizePx || muteLp.height != muteSizePx) {
+                muteLp.width = muteSizePx;
+                muteLp.height = muteSizePx;
+                holder.muteButton.setLayoutParams(muteLp);
+            }
+            if (holder.muteButton.getPaddingTop() != iconPadPx) {
+                holder.muteButton.setPadding(iconPadPx, iconPadPx, iconPadPx, iconPadPx);
             }
 
-            int actionChildMarginPx = (int) ((isLandscape ? 3 : 10) * density);
+            int actionChildMarginPx = (int) ((isLandscape ? 4 : 10) * density);
             View[] actionViewsWithMargin = new View[]{
-                holder.scoreText, holder.downvoteButton, holder.commentsCountText,
-                holder.saveButton, holder.shareButton, holder.downloadButton, holder.qualityButton
+                    holder.scoreText, holder.downvoteButton, holder.commentsCountText,
+                    holder.shareButton, holder.moreButton
             };
             for (View v : actionViewsWithMargin) {
-                if (v != null && v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                if (v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams mp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
                     if (mp.bottomMargin != actionChildMarginPx) {
                         mp.bottomMargin = actionChildMarginPx;
@@ -588,20 +783,13 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 : (voteType == -1 ? COLOR_DOWNVOTED : COLOR_DEFAULT));
     }
 
-    private void updateSaveUI(ReelViewHolder holder, Post post) {
-        holder.saveButton.setImageResource(post.isSaved() ? R.drawable.ic_bookmark_grey_24dp : R.drawable.ic_bookmark_border_grey_24dp);
-        holder.saveButton.setColorFilter(post.isSaved() ? COLOR_SAVED : COLOR_DEFAULT,
-                android.graphics.PorterDuff.Mode.SRC_IN);
-    }
-
     @Override
     public void onViewRecycled(@NonNull ReelViewHolder holder) {
         super.onViewRecycled(holder);
         holder.stopUpdatingProgress();
         holder.playerView.setPlayer(null);
-        if (holder.ambientBackdropImage != null) {
-            Glide.with(holder.ambientBackdropImage).clear(holder.ambientBackdropImage);
-        }
+        Glide.with(holder.ambientBackdropImage).clear(holder.ambientBackdropImage);
+        Glide.with(holder.subredditIconImage).clear(holder.subredditIconImage);
     }
 
     @Override
@@ -639,13 +827,17 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
     public void playVideoAt(int position) {
         if (position != currentPlayingPosition) {
             userPaused = false;
+            if (isSavorLocked) {
+                setSavorLocked(false);
+            }
+            shortClipLoopsDone.remove(position);
         }
         currentPlayingPosition = position;
 
         // Release players outside the [-1, +1] window
         List<Integer> toRemove = new ArrayList<>();
         for (Integer pos : players.keySet()) {
-            if (pos < position - 1 || pos > position + 1) {
+            if (pos != null && (pos < position - 1 || pos > position + 1)) {
                 toRemove.add(pos);
             }
         }
@@ -655,6 +847,8 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
             bufferingPositions.remove(pos);
             failedPositions.remove(pos);
             triedFallbackPositions.remove(pos);
+            renderedFirstFramePositions.remove(pos);
+            shortClipLoopsDone.remove(pos);
             if (p != null) {
                 p.stop();
                 p.release();
@@ -687,7 +881,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         if (i < 0 || i >= posts.size() || players.containsKey(i)) return;
         Post post = posts.get(i);
 
-        // GIF posts store their playable MP4 in mp4Variant; raw .gif URLs cannot play in ExoPlayer
         if (post.getPostType() == Post.GIF_TYPE) {
             String mp4Variant = post.getMp4Variant();
             if (mp4Variant != null && !mp4Variant.isEmpty()) {
@@ -698,7 +891,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
             return;
         }
 
-        // Resolve Streamable webpage URL to actual MP4
         if (post.isStreamable() && !post.isLoadedStreamableVideoAlready()
                 && streamableApiProvider != null && executor != null) {
             String shortCode = post.getStreamableShortCode();
@@ -744,7 +936,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
             }
         }
 
-        // Resolve Redgifs via authenticated Redgifs API if available
         if (post.isRedgifs() && !post.isLoadedStreamableVideoAlready()
                 && redgifsRetrofit != null && executor != null && currentAccountSharedPreferences != null) {
             String redgifsId = post.getRedgifsId();
@@ -837,6 +1028,12 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         bufferingPositions.add(itemPos);
         player.addListener(new Player.Listener() {
             @Override
+            public void onRenderedFirstFrame() {
+                renderedFirstFramePositions.add(itemPos);
+                notifyItemChanged(itemPos, PAYLOAD_FIRST_FRAME);
+            }
+
+            @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_BUFFERING) {
                     bufferingPositions.add(itemPos);
@@ -847,6 +1044,29 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                     notifyItemChanged(itemPos, PAYLOAD_PLAYER_STATE);
                 } else if (playbackState == Player.STATE_ENDED) {
                     bufferingPositions.remove(itemPos);
+                    if (isGooningMode) {
+                        if (isSavorLocked && itemPos == currentPlayingPosition) {
+                            player.seekTo(0);
+                            player.play();
+                            return;
+                        }
+                        long duration = player.getDuration();
+                        Integer doneObj = shortClipLoopsDone.get(itemPos);
+                        int loopsDone = doneObj != null ? doneObj : 0;
+                        if (duration > 0 && duration < SHORT_CLIP_THRESHOLD_MS && loopsDone < 1) {
+                            shortClipLoopsDone.put(itemPos, loopsDone + 1);
+                            player.seekTo(0);
+                            player.play();
+                            return;
+                        }
+                        listener.onActiveWatchTick(0L, true);
+                        Runnable advanceListener = autoAdvanceListeners.get(itemPos);
+                        if (advanceListener != null) {
+                            advanceListener.run();
+                        }
+                        return;
+                    }
+
                     SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
                     boolean autoAdv = prefs.getBoolean(ReelsSettingsActivity.PREF_AUTO_ADVANCE, false);
                     if (autoAdv) {
@@ -933,7 +1153,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
 
     @Nullable
     public static String getQualityAdjustedUrl(@Nullable String url, boolean preferHd) {
-
         if (url == null) return null;
         if (!preferHd) {
             if (url.contains("-hd.mp4")) {
@@ -941,9 +1160,9 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
             }
             if (url.contains("v.redd.it") || url.contains("DASH_")) {
                 url = url.replaceAll("DASH_1080\\.mp4", "DASH_360.mp4")
-                         .replaceAll("DASH_720\\.mp4", "DASH_360.mp4")
-                         .replaceAll("DASH_960\\.mp4", "DASH_360.mp4")
-                         .replaceAll("DASH_480\\.mp4", "DASH_360.mp4");
+                        .replaceAll("DASH_720\\.mp4", "DASH_360.mp4")
+                        .replaceAll("DASH_960\\.mp4", "DASH_360.mp4")
+                        .replaceAll("DASH_480\\.mp4", "DASH_360.mp4");
             }
         } else {
             if (url.contains("-mobile.mp4")) {
@@ -953,45 +1172,47 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         return url;
     }
 
-
     // ─────────────────────────────────────────────────────────
     // ViewHolder
     // ─────────────────────────────────────────────────────────
 
     class ReelViewHolder extends RecyclerView.ViewHolder {
-        ImageView ambientBackdropImage;
-        PlayerView playerView;
-        TextView titleText;
-        TextView subredditText;
-        TextView authorText;
-        TextView scoreText;
-        TextView commentsCountText;
-        ImageView likeAnimation;
-        ImageView upvoteButton;
-        ImageView downvoteButton;
-        ImageView commentsButton;
-        ImageView saveButton;
-        ImageView shareButton;
-        ImageView downloadButton;
-        ImageView pauseIndicator;
-        TextView qualityButton;
-        ImageView muteButton;
-        LinearLayout openPostHint;
-        SeekBar seekBar;
-        TextView scrubTimePill;
-        TextView speedUpPill;
-        ProgressBar bufferingProgressBar;
-        View videoErrorContainer;
-        TextView videoRetryButton;
-        View infoContainer;
-        View actionsContainer;
+        final ImageView ambientBackdropImage;
+        final PlayerView playerView;
+        final View bottomScrim;
+        final ImageView subredditIconImage;
+        final TextView titleText;
+        final TextView subredditText;
+        final TextView authorText;
+        final TextView scoreText;
+        final TextView commentsCountText;
+        final ImageView likeAnimation;
+        final ImageView upvoteButton;
+        final ImageView downvoteButton;
+        final ImageView commentsButton;
+        final ImageView shareButton;
+        final ImageView moreButton;
+        final ImageView pauseIndicator;
+        final ImageView muteButton;
+        final SeekBar seekBar;
+        final TextView scrubTimePill;
+        final TextView speedUpPill;
+        final TextView savorLockPill;
+        final ProgressBar bufferingProgressBar;
+        final View videoErrorContainer;
+        final TextView videoRetryButton;
+        final View infoContainer;
+        final View actionsContainer;
         boolean isTitleExpanded = false;
-
 
         private boolean isUserScrubbing = false;
         private long lastSeekTimeMs = 0L;
-        private GestureDetector gestureDetector;
+        private boolean twoFingerPending = false;
+        private long twoFingerDownTime = 0L;
+        private boolean isSpedUp = false;
+        private final GestureDetector gestureDetector;
         private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
         private final Runnable updateProgressAction = new Runnable() {
             @Override
             public void run() {
@@ -1004,6 +1225,9 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                             if (duration > 0) {
                                 seekBar.setMax((int) duration);
                                 seekBar.setProgress((int) Math.max(0L, player.getCurrentPosition()));
+                            }
+                            if (isGooningMode && pos == currentPlayingPosition && !userPaused) {
+                                listener.onActiveWatchTick(100L, false);
                             }
                         }
                     }
@@ -1023,9 +1247,7 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
 
         public void cancelSpeedUp() {
             uiHandler.removeCallbacks(speedUpRunnable);
-            if (speedUpPill != null) {
-                speedUpPill.setVisibility(View.GONE);
-            }
+            speedUpPill.setVisibility(View.GONE);
             if (isSpedUp) {
                 isSpedUp = false;
                 int pos = getBindingAdapterPosition();
@@ -1049,30 +1271,30 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
         public ReelViewHolder(@NonNull View itemView) {
             super(itemView);
             ambientBackdropImage = itemView.findViewById(R.id.ambient_backdrop_image);
-            playerView    = itemView.findViewById(R.id.player_view);
-            titleText     = itemView.findViewById(R.id.title_text);
+            playerView = itemView.findViewById(R.id.player_view);
+            bottomScrim = itemView.findViewById(R.id.item_bottom_scrim);
+            subredditIconImage = itemView.findViewById(R.id.subreddit_icon_image);
+            titleText = itemView.findViewById(R.id.title_text);
             subredditText = itemView.findViewById(R.id.subreddit_text);
-            authorText    = itemView.findViewById(R.id.author_text);
-            scoreText     = itemView.findViewById(R.id.score_text);
+            authorText = itemView.findViewById(R.id.author_text);
+            scoreText = itemView.findViewById(R.id.score_text);
             commentsCountText = itemView.findViewById(R.id.comments_count_text);
             likeAnimation = itemView.findViewById(R.id.like_animation);
-            upvoteButton  = itemView.findViewById(R.id.upvote_button);
+            upvoteButton = itemView.findViewById(R.id.upvote_button);
             downvoteButton = itemView.findViewById(R.id.downvote_button);
             commentsButton = itemView.findViewById(R.id.comments_button);
-            saveButton     = itemView.findViewById(R.id.save_button);
-            shareButton    = itemView.findViewById(R.id.share_button);
-            downloadButton = itemView.findViewById(R.id.download_button);
+            shareButton = itemView.findViewById(R.id.share_button);
+            moreButton = itemView.findViewById(R.id.more_button);
             pauseIndicator = itemView.findViewById(R.id.pause_indicator);
-            qualityButton  = itemView.findViewById(R.id.quality_button);
-            muteButton     = itemView.findViewById(R.id.mute_button);
-            openPostHint   = itemView.findViewById(R.id.open_post_hint);
-            seekBar        = itemView.findViewById(R.id.seek_bar);
-            scrubTimePill  = itemView.findViewById(R.id.scrub_time_pill);
-            speedUpPill    = itemView.findViewById(R.id.speed_up_pill);
+            muteButton = itemView.findViewById(R.id.mute_button);
+            seekBar = itemView.findViewById(R.id.seek_bar);
+            scrubTimePill = itemView.findViewById(R.id.scrub_time_pill);
+            speedUpPill = itemView.findViewById(R.id.speed_up_pill);
+            savorLockPill = itemView.findViewById(R.id.savor_lock_pill);
             bufferingProgressBar = itemView.findViewById(R.id.buffering_progress_bar);
-            videoErrorContainer  = itemView.findViewById(R.id.video_error_container);
-            videoRetryButton     = itemView.findViewById(R.id.video_retry_button);
-            infoContainer  = itemView.findViewById(R.id.info_container);
+            videoErrorContainer = itemView.findViewById(R.id.video_error_container);
+            videoRetryButton = itemView.findViewById(R.id.video_retry_button);
+            infoContainer = itemView.findViewById(R.id.info_container);
             actionsContainer = itemView.findViewById(R.id.actions_container);
 
             applyLayoutMetrics(this);
@@ -1083,75 +1305,46 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 titleText.setMaxLines(isTitleExpanded ? 12 : 2);
             });
 
-            if (videoRetryButton != null) {
-                videoRetryButton.setOnClickListener(v -> {
-                    int pos = getBindingAdapterPosition();
-                    if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
-                        failedPositions.remove(pos);
-                        triedFallbackPositions.remove(pos);
-                        ExoPlayer old = players.remove(pos);
-                        playerUrls.remove(pos);
-                        if (old != null) {
-                            old.stop();
-                            old.release();
-                        }
-                        notifyItemChanged(pos, PAYLOAD_PLAYER_STATE);
-                        playVideoAt(pos);
+            videoRetryButton.setOnClickListener(v -> {
+                int pos = getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
+                    failedPositions.remove(pos);
+                    triedFallbackPositions.remove(pos);
+                    ExoPlayer old = players.remove(pos);
+                    playerUrls.remove(pos);
+                    if (old != null) {
+                        old.stop();
+                        old.release();
                     }
-                });
-            }
+                    notifyItemChanged(pos, PAYLOAD_PLAYER_STATE);
+                    playVideoAt(pos);
+                }
+            });
 
-            subredditText.setOnClickListener(v -> {
+            View.OnClickListener subClick = v -> {
                 int pos = getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
                     listener.onSubredditClick(posts.get(pos).getSubredditName());
                 }
-            });
+            };
+            subredditText.setOnClickListener(subClick);
+            subredditIconImage.setOnClickListener(subClick);
 
-            // ── Quality toggle ────────────────────────────────
-            if (qualityButton != null) {
-                qualityButton.setOnClickListener(v -> {
-                    SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
-                    boolean isHd = sp.getBoolean(ReelsSettingsActivity.PREF_QUALITY_HD, true);
-                    boolean newHd = !isHd;
-                    sp.edit().putBoolean(ReelsSettingsActivity.PREF_QUALITY_HD, newHd).apply();
-
-                    for (Map.Entry<Integer, ExoPlayer> entry : players.entrySet()) {
-                        ExoPlayer p = entry.getValue();
-                        if (p == null) continue;
-                        applyQualityToPlayer(p, newHd);
-                        int pPos = entry.getKey();
-                        String curUrl = playerUrls.get(pPos);
-                        if (curUrl != null && !curUrl.contains(".m3u8")) {
-                            String newUrl = getQualityAdjustedUrl(curUrl, newHd);
-                            if (newUrl != null && !newUrl.equals(curUrl)) {
-                                long resumePos = p.getCurrentPosition();
-                                boolean wasPlaying = p.getPlayWhenReady();
-                                playerUrls.put(pPos, newUrl);
-                                p.setMediaSource(buildMediaSource(newUrl));
-                                p.prepare();
-                                p.seekTo(resumePos);
-                                p.setPlayWhenReady(wasPlaying);
-                            }
-                        }
-                    }
-                    if (!posts.isEmpty()) {
-                        notifyItemRangeChanged(0, posts.size(), PAYLOAD_QUALITY);
-                    }
-                });
-            }
-
-            // ── Mute toggle ──────────────────────────────────
             muteButton.setOnClickListener(v -> setMuted(!isMuted));
 
-            // ── Seek bar ─────────────────────────────────────
+            moreButton.setOnClickListener(v -> {
+                int pos = getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
+                    listener.onMoreClick(posts.get(pos), pos);
+                }
+            });
+
+            // Hairline SeekBar that expands cleanly on touch & dims surrounding UI
             seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                     if (fromUser) {
-                        if (scrubTimePill != null) {
-                            scrubTimePill.setText(formatTimeMs(progress) + " / " + formatTimeMs(seekBar.getMax()));
-                        }
+                        scrubTimePill.setText(formatTimeMs(progress) + " / " + formatTimeMs(sb.getMax()));
                         long now = android.os.SystemClock.elapsedRealtime();
                         if (now - lastSeekTimeMs >= 120) {
                             lastSeekTimeMs = now;
@@ -1163,29 +1356,44 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                         }
                     }
                 }
+
                 @Override
-                public void onStartTrackingTouch(SeekBar seekBar) {
+                public void onStartTrackingTouch(SeekBar sb) {
                     isUserScrubbing = true;
-                    if (scrubTimePill != null) {
-                        scrubTimePill.setText(formatTimeMs(seekBar.getProgress()) + " / " + formatTimeMs(seekBar.getMax()));
-                        scrubTimePill.setVisibility(View.VISIBLE);
-                    }
+                    Drawable expandedTrack = ContextCompat.getDrawable(context, R.drawable.reels_seekbar_expanded);
+                    Drawable visibleThumb = ContextCompat.getDrawable(context, R.drawable.reels_seekbar_thumb);
+                    if (expandedTrack != null) sb.setProgressDrawable(expandedTrack);
+                    if (visibleThumb != null) sb.setThumb(visibleThumb);
+
+                    infoContainer.animate().alpha(0.25f).setDuration(150).start();
+                    actionsContainer.animate().alpha(0.25f).setDuration(150).start();
+
+                    scrubTimePill.setText(formatTimeMs(sb.getProgress()) + " / " + formatTimeMs(sb.getMax()));
+                    scrubTimePill.setVisibility(View.VISIBLE);
                 }
+
                 @Override
-                public void onStopTrackingTouch(SeekBar seekBar) {
+                public void onStopTrackingTouch(SeekBar sb) {
                     isUserScrubbing = false;
-                    if (scrubTimePill != null) {
-                        scrubTimePill.setVisibility(View.GONE);
+                    Drawable hairlineTrack = ContextCompat.getDrawable(context, R.drawable.reels_seekbar_hairline);
+                    Drawable hiddenThumb = ContextCompat.getDrawable(context, R.drawable.reels_seekbar_thumb_hidden);
+                    if (hairlineTrack != null) sb.setProgressDrawable(hairlineTrack);
+                    if (hiddenThumb != null) sb.setThumb(hiddenThumb);
+
+                    if (!isGooningMode && !isImmersiveMode && !controlsHidden) {
+                        infoContainer.animate().alpha(1f).setDuration(150).start();
+                        actionsContainer.animate().alpha(1f).setDuration(150).start();
                     }
+
+                    scrubTimePill.setVisibility(View.GONE);
                     int pos = getBindingAdapterPosition();
                     if (pos != RecyclerView.NO_POSITION) {
                         ExoPlayer player = players.get(pos);
-                        if (player != null) player.seekTo(seekBar.getProgress());
+                        if (player != null) player.seekTo(sb.getProgress());
                     }
                 }
             });
 
-            // ── Vote buttons ─────────────────────────────────
             upvoteButton.setOnClickListener(v -> {
                 if (!listener.isLoggedIn()) {
                     listener.onLoginRequired();
@@ -1221,20 +1429,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 }
             });
 
-            saveButton.setOnClickListener(v -> {
-                if (!listener.isLoggedIn()) {
-                    listener.onLoginRequired();
-                    return;
-                }
-                int pos = getBindingAdapterPosition();
-                if (pos == RecyclerView.NO_POSITION || pos >= posts.size()) return;
-                Post post = posts.get(pos);
-                boolean prevSaved = post.isSaved();
-                post.setSaved(!prevSaved);
-                updateSaveUI(this, post);
-                listener.onSave(post, pos, prevSaved);
-            });
-
             shareButton.setOnClickListener(v -> {
                 int pos = getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
@@ -1242,32 +1436,24 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 }
             });
 
-            if (downloadButton != null) {
-                downloadButton.setOnClickListener(v -> {
-                    int pos = getBindingAdapterPosition();
-                    if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
-                        listener.onDownload(posts.get(pos), pos);
-                    }
-                });
-            }
-
-            // ── "View post" tap target ────────────────────────
-            openPostHint.setOnClickListener(v -> openCurrentPost());
-
-            // ── Gesture detector: double-tap to like, single-tap to pause/play,
-            //    swipe-left to open post ────────────────────────────────────────
             gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
-
                 @Override
-                public boolean onDoubleTap(MotionEvent e) {
+                public boolean onDoubleTap(@NonNull MotionEvent e) {
                     int pos = getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION || pos >= posts.size()) return true;
-                    showLikeAnimation();
+                    Post post = posts.get(pos);
+
+                    if (isGooningMode) {
+                        showBurstAnimation(e.getX(), e.getY(), true);
+                        listener.onGooningBookmark(post, pos);
+                        return true;
+                    }
+
+                    showBurstAnimation(e.getX(), e.getY(), false);
                     if (!listener.isLoggedIn()) {
                         listener.onLoginRequired();
                         return true;
                     }
-                    Post post = posts.get(pos);
                     int prevVote = post.getVoteType();
                     if (prevVote != 1) {
                         post.setVoteType(1);
@@ -1278,39 +1464,55 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                 }
 
                 @Override
-                public boolean onSingleTapConfirmed(MotionEvent e) {
+                public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
                     int pos = getBindingAdapterPosition();
+                    if (pos == RecyclerView.NO_POSITION) return true;
+
+                    if (isGooningMode) {
+                        if (pos == currentPlayingPosition) {
+                            itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK,
+                                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                            setSavorLocked(!isSavorLocked);
+                            listener.onMinimalHudToggleRequested();
+                        }
+                        return true;
+                    }
+
                     ExoPlayer player = players.get(pos);
                     if (player != null && pos == currentPlayingPosition) {
                         if (player.isPlaying()) {
                             userPaused = true;
                             player.pause();
-                            pauseIndicator.setVisibility(View.VISIBLE);
+                            showPausePulse(true);
                         } else {
                             userPaused = false;
                             player.play();
-                            pauseIndicator.setVisibility(View.GONE);
+                            showPausePulse(false);
                         }
                     }
+                    listener.onMinimalHudToggleRequested();
                     return true;
                 }
 
-                /**
-                 * Swipe LEFT (negative velocityX, larger than threshold) → open post.
-                 * The ViewPager2 only consumes VERTICAL flings, so horizontal flings
-                 * reach us here.
-                 */
                 @Override
                 public boolean onFling(@Nullable MotionEvent e1, @NonNull MotionEvent e2,
                                        float velocityX, float velocityY) {
                     if (e1 == null) return false;
                     float deltaX = e2.getX() - e1.getX();
                     float deltaY = e2.getY() - e1.getY();
-                    // Must be more horizontal than vertical, fast enough, and left-ward
                     if (Math.abs(deltaX) > Math.abs(deltaY)
                             && Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD
                             && deltaX < -SWIPE_DISTANCE_THRESHOLD) {
-                        openCurrentPost();
+                        int pos = getBindingAdapterPosition();
+                        if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
+                            if (isGooningMode) {
+                                itemView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK,
+                                        HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                                listener.onSkipAndMuteSubreddit(posts.get(pos), pos);
+                            } else {
+                                listener.onOpenPost(posts.get(pos));
+                            }
+                        }
                         return true;
                     }
                     return false;
@@ -1318,19 +1520,59 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
             });
 
             playerView.setOnTouchListener((v, event) -> {
-                gestureDetector.onTouchEvent(event);
-                
                 int action = event.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
+                int pointers = event.getPointerCount();
+                if (pointers > 1) {
+                    cancelSpeedUp();
+                }
+
+                if (action == MotionEvent.ACTION_POINTER_DOWN && pointers == 2) {
+                    twoFingerPending = true;
+                    twoFingerDownTime = android.os.SystemClock.elapsedRealtime();
+                } else if (action == MotionEvent.ACTION_POINTER_UP && twoFingerPending) {
+                    long dt = android.os.SystemClock.elapsedRealtime() - twoFingerDownTime;
+                    twoFingerPending = false;
+                    if (dt < 380L && (isGooningMode || isImmersiveMode)) {
+                        listener.onTwoFingerTap();
+                        return true;
+                    }
+                } else if (action == MotionEvent.ACTION_CANCEL) {
+                    twoFingerPending = false;
+                }
+
+                gestureDetector.onTouchEvent(event);
+
+                if (action == MotionEvent.ACTION_DOWN && pointers == 1) {
                     uiHandler.postDelayed(speedUpRunnable, 500);
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    twoFingerPending = false;
                     cancelSpeedUp();
                 }
                 return true;
             });
         }
-        
-        private boolean isSpedUp = false;
+
+        private void showPausePulse(boolean paused) {
+            pauseIndicator.animate().cancel();
+            if (paused) {
+                pauseIndicator.setVisibility(View.VISIBLE);
+                pauseIndicator.setScaleX(0.7f);
+                pauseIndicator.setScaleY(0.7f);
+                pauseIndicator.setAlpha(0f);
+                pauseIndicator.animate()
+                        .alpha(1f).scaleX(1f).scaleY(1f)
+                        .setInterpolator(new OvershootInterpolator(1.4f))
+                        .setDuration(180)
+                        .start();
+            } else {
+                pauseIndicator.animate()
+                        .alpha(0f).scaleX(1.15f).scaleY(1.15f)
+                        .setDuration(160)
+                        .withEndAction(() -> pauseIndicator.setVisibility(View.GONE))
+                        .start();
+            }
+        }
+
         private final Runnable speedUpRunnable = new Runnable() {
             @Override
             public void run() {
@@ -1339,44 +1581,63 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                     ExoPlayer player = players.get(pos);
                     if (player != null && player.isPlaying()) {
                         isSpedUp = true;
-                        itemView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                        itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS,
+                                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
                         String speedStr = sp.getString(ReelsSettingsActivity.PREF_SPEED_UP_MULTIPLIER, "2.0");
                         float speed = 2.0f;
                         try {
-                            speed = Float.parseFloat(speedStr);
+                            if (speedStr != null) speed = Float.parseFloat(speedStr);
                         } catch (Exception ignored) {}
-                        if (speedUpPill != null) {
-                            speedUpPill.setText(speedStr + "x ▶▶");
-                            speedUpPill.setVisibility(View.VISIBLE);
-                        }
+                        speedUpPill.setText((speedStr != null ? speedStr : "2.0") + "x ▶▶");
+                        speedUpPill.setVisibility(View.VISIBLE);
                         player.setPlaybackParameters(new PlaybackParameters(speed));
                     }
                 }
             }
         };
 
-        private void openCurrentPost() {
-            int pos = getBindingAdapterPosition();
-            if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
-                listener.onOpenPost(posts.get(pos));
-            }
-        }
+        private void showBurstAnimation(float tapX, float tapY, boolean isBookmark) {
+            itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP,
+                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
 
-        private void showLikeAnimation() {
+            likeAnimation.animate().cancel();
+            likeAnimation.setImageResource(isBookmark
+                    ? R.drawable.ic_bookmark_grey_24dp
+                    : R.drawable.ic_upvote_filled_24dp);
+            likeAnimation.setColorFilter(isBookmark ? COLOR_SAVED : COLOR_UPVOTED,
+                    android.graphics.PorterDuff.Mode.SRC_IN);
+
+            float halfSize = 43f * context.getResources().getDisplayMetrics().density;
+            float maxX = Math.max(0f, itemView.getWidth() - halfSize * 2f);
+            float maxY = Math.max(0f, itemView.getHeight() - halfSize * 2f);
+            float clampedX = Math.max(0f, Math.min(maxX, tapX - halfSize));
+            float clampedY = Math.max(0f, Math.min(maxY, tapY - halfSize));
+
+            likeAnimation.setTranslationX(clampedX);
+            likeAnimation.setTranslationY(clampedY);
+            likeAnimation.setRotation((random.nextFloat() - 0.5f) * 28f);
             likeAnimation.setVisibility(View.VISIBLE);
-            likeAnimation.setScaleX(0f);
-            likeAnimation.setScaleY(0f);
+            likeAnimation.setScaleX(0.3f);
+            likeAnimation.setScaleY(0.3f);
+            likeAnimation.setAlpha(1f);
+
             likeAnimation.animate()
-                    .scaleX(2f).scaleY(2f)
-                    .alpha(0f)
-                    .setDuration(500)
-                    .withEndAction(() -> {
-                        likeAnimation.setVisibility(View.GONE);
-                        likeAnimation.setAlpha(1f);
-                        likeAnimation.setScaleX(1f);
-                        likeAnimation.setScaleY(1f);
-                    })
+                    .scaleX(1.35f).scaleY(1.35f)
+                    .setInterpolator(new OvershootInterpolator(1.6f))
+                    .setDuration(220)
+                    .withEndAction(() -> likeAnimation.animate()
+                            .scaleX(1.75f).scaleY(1.75f)
+                            .alpha(0f)
+                            .translationY(clampedY - 32f)
+                            .setDuration(280)
+                            .withEndAction(() -> {
+                                likeAnimation.setVisibility(View.GONE);
+                                likeAnimation.setAlpha(1f);
+                                likeAnimation.setScaleX(1f);
+                                likeAnimation.setScaleY(1f);
+                            })
+                            .start())
                     .start();
         }
     }
