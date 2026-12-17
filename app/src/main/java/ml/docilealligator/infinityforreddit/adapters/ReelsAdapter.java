@@ -1468,16 +1468,6 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                     int pos = getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION) return true;
 
-                    if (isGooningMode) {
-                        if (pos == currentPlayingPosition) {
-                            itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK,
-                                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                            setSavorLocked(!isSavorLocked);
-                            listener.onMinimalHudToggleRequested();
-                        }
-                        return true;
-                    }
-
                     ExoPlayer player = players.get(pos);
                     if (player != null && pos == currentPlayingPosition) {
                         if (player.isPlaying()) {
@@ -1501,10 +1491,9 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                     float deltaX = e2.getX() - e1.getX();
                     float deltaY = e2.getY() - e1.getY();
                     if (Math.abs(deltaX) > Math.abs(deltaY)
-                            && Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD
-                            && deltaX < -SWIPE_DISTANCE_THRESHOLD) {
+                            && Math.abs(velocityX) > SWIPE_VELOCITY_THRESHOLD) {
                         int pos = getBindingAdapterPosition();
-                        if (pos != RecyclerView.NO_POSITION && pos < posts.size()) {
+                        if (deltaX < -SWIPE_DISTANCE_THRESHOLD && pos != RecyclerView.NO_POSITION && pos < posts.size()) {
                             if (isGooningMode) {
                                 itemView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK,
                                         HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
@@ -1512,8 +1501,17 @@ public class ReelsAdapter extends RecyclerView.Adapter<ReelsAdapter.ReelViewHold
                             } else {
                                 listener.onOpenPost(posts.get(pos));
                             }
+                            return true;
+                        } else if (isGooningMode
+                                && deltaX > SWIPE_DISTANCE_THRESHOLD
+                                && pos != RecyclerView.NO_POSITION
+                                && pos == currentPlayingPosition) {
+                            itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK,
+                                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                            setSavorLocked(!isSavorLocked);
+                            listener.onMinimalHudToggleRequested();
+                            return true;
                         }
-                        return true;
                     }
                     return false;
                 }

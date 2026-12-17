@@ -8,7 +8,6 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -21,8 +20,8 @@ import java.util.Set;
 import ml.docilealligator.infinityforreddit.post.Post;
 
 /**
- * Drives Gooning Mode's progressive 5-stage Escalation Journey, custom multi-category Mixtapes,
- * and the anti-clumping video interleaver used across all Reels feeds.
+ * Drives Gooning Mode's curated 5-phase Escalation Journey with optional intensity/kink
+ * flavor filters, custom multi-category Mixtapes, and anti-clumping video interleaving.
  */
 public class ReelsEscalationManager {
 
@@ -30,7 +29,7 @@ public class ReelsEscalationManager {
     public static final int PACE_STANDARD = 1;
     public static final int PACE_SLOW_BURN = 2;
 
-    // Expanding stage durations (Stages 1 -> 4 expand longer & deeper; Stage 5 is a focused finish/wind-down)
+    // Expanding phase durations (Phases 1 -> 4 expand longer & deeper; Phase 5 focuses climax -> afterglow)
     private static final long[][] STAGE_DURATIONS_MS = {
             // QUICK (~16.5 min)
             {120_000L, 180_000L, 240_000L, 330_000L, 120_000L},
@@ -42,41 +41,93 @@ public class ReelsEscalationManager {
 
     private static final int[] MIN_CLIPS_PER_STAGE = {4, 5, 6, 7, 3};
 
-    private static final List<String> STAGE_1_CATEGORIES = Arrays.asList(
-            "Clothed / Naked Pair", "Lingerie & Underwear", "Tight Clothing",
-            "Sheer & See-Through", "Swimwear & Bikinis", "Undressing & Striptease",
-            "Topless & Cleavage", "Expressions & Faces", "Panties", "Bras",
-            "Stockings, Pantyhose & Socks"
+    // Mood-pure Phase 1: Tease, striptease, bikinis, try-ons, sheer & lingerie — zero explicit sex leaks
+    private static final List<String> PHASE_1_TEASE = Arrays.asList(
+            "OnOff", "BikiniOnOff", "BikiniStrip", "GifsOfRemoval", "UndressingGirls",
+            "UndressingForFun", "Nsfw_TryOnHaul", "Striptease", "TakeItOffTryItOn",
+            "DressedAndUndressed", "LingerieGW", "NSFWLingerie", "girlsgonelingerie",
+            "YogaPants", "seethruyogapants", "WtSSTaDaMiT", "pokies",
+            "FishnetsGoneWild", "TittyDrop", "boobbounce"
     );
 
-    private static final List<String> STAGE_2_CATEGORIES = Arrays.asList(
-            "GoneWild (Reddit OC)", "Amateur & Homemade", "Masturbation & Solo (Female)",
-            "Public & Flashing", "Butts — Large (PAWG & Big Booty)", "Breasts — All Sizes",
-            "Breasts — Large & Huge", "Poses & Angles", "Sex — Passionate & Romantic",
-            "Bottomless & No Panties"
+    // Mood-pure Phase 2: Reveal, solo pleasure, wet/oiled, amateur OC videos
+    private static final List<String> PHASE_2_SOLO = Arrays.asList(
+            "MasturbationGoneWild", "masturbation", "gettingherselfoff", "jilling",
+            "jilling_under_panties", "GirlsWithToys", "selfservice", "gwpublic",
+            "PublicFlashing", "FlashingGirls", "RealGirls", "PetiteGoneWild",
+            "gonewildvideos", "Gonewild_GIFS", "Oilporn", "oily",
+            "freshfromtheshower", "GirlsWatchingPorn", "Orgasms", "Womenorgasm"
     );
 
-    private static final List<String> STAGE_3_CATEGORIES = Arrays.asList(
-            "Oral Sex — Blowjobs", "Oral Sex — Cunnilingus & Rimming", "Lesbian & Girl-Girl",
-            "Sex — Toys & Machines", "Wet & Messy (Oil, Water, Bodypaint)",
-            "Female Ejaculation & Squirting", "Thongs & G-Strings"
+    // Mood-pure Phase 3: Genuine passionate couples, sensual rhythm & enthusiastic oral buildup
+    private static final List<String> PHASE_3_INTIMACY = Arrays.asList(
+            "chickflixxx", "PassionSex", "passionx", "LoveToWatchYouLeave",
+            "sensualporn", "couplesgonewild", "gonewildcouples", "SexInLingerie",
+            "ifeelmyself", "AmateurAllure", "Blowjobs", "BlowjobGifs",
+            "BlowjobEyeContact", "OralSex", "cunnilingus", "facesitting",
+            "squirting", "GushingGirls", "grool", "grinding"
     );
 
-    private static final List<String> STAGE_4_CATEGORIES = Arrays.asList(
-            "Sex — Riding & Cowgirl", "Sex — General & Hardcore", "Sex — Anal",
-            "Sex — Interracial", "Sex — Threesomes & Groups",
-            "Kink — Bondage & Restraints", "Kink — Cuckold & Hotwife"
+    // Mood-pure Phase 4: High-energy riding, bouncing, POV & intense hardcore coupling
+    private static final List<String> PHASE_4_PEAK = Arrays.asList(
+            "PawgRiding", "riding_queens", "ridingxxx", "BigTitsRiding",
+            "Riding_cock", "SheFucksHim", "RidingTitsFace", "CowgirlRiders",
+            "CowgirlsGoneWild", "RidingCowgirlxxx", "ReverseCowgirlPlowCam", "Riding_bitches",
+            "bouncingonit", "Pounding", "pronebone", "doggy",
+            "facedownassup", "POVPornVids", "HardcoreSex", "nsfwhardcore",
+            "holdthemoan", "sweatysex"
     );
 
-    private static final List<String> STAGE_5_PEAK_CATEGORIES = Arrays.asList(
-            "Cum Play — Facials & Cumshots", "Sex — Creampie & Breeding",
-            "Sex — Gangbang & Bukkake", "Kink — Rough & BDSM",
-            "Kink — Femdom & Female Dominance", "Sex — Riding & Cowgirl"
+    // Mood-pure Phase 5: Intense orgasms / peak finishes before tapering to Afterglow
+    private static final List<String> PHASE_5_CLIMAX_CORE = Arrays.asList(
+            "Orgasms", "Womenorgasm", "cripplingorgasm", "squirting",
+            "GushingGirls", "holdthemoan", "bouncingonit", "Pounding"
     );
 
-    private static final List<String> AFTERGLOW_CATEGORIES = Arrays.asList(
-            "Sex — Passionate & Romantic", "Amateur & Homemade",
-            "Undressing & Striptease", "Lingerie & Underwear", "GoneWild (Reddit OC)"
+    private static final List<String> AFTERGLOW_POOL = Arrays.asList(
+            "chickflixxx", "PassionSex", "passionx", "LoveToWatchYouLeave",
+            "sensualporn", "couplesgonewild", "gonewildcouples", "SexInLingerie",
+            "ifeelmyself", "Striptease", "OnOff"
+    );
+
+    // Optional flavor add-ons
+    private static final List<String> FLAVOR_CUMSHOTS_SUBS = Arrays.asList(
+            "cumshots", "cumshotgifs", "cumplay_gifs", "creampie",
+            "creampiegifs", "creampies", "Breeding", "facialcumshots",
+            "Facials", "FacialFun", "GirlsFinishingTheJob", "CumSwallowing",
+            "gwcumsluts", "amateurcumsluts", "pulsatingcumshots", "after_the_shot"
+    );
+
+    private static final List<String> FLAVOR_ANAL_PHASE4_SUBS = Arrays.asList(
+            "anal", "anal_gifs", "AnalGW", "AnalRidingGw",
+            "Tushy", "buttsex", "AnalOrgasms"
+    );
+
+    private static final List<String> FLAVOR_ANAL_PHASE5_SUBS = Arrays.asList(
+            "CumFromAnal", "anal_gifs", "AnalOrgasms"
+    );
+
+    private static final List<String> FLAVOR_LESBIAN_SUBS = Arrays.asList(
+            "lesbians", "Lesbian_gifs", "amateurlesbians", "sapphicgifs",
+            "scissoring", "StraightGirlsPlaying", "GirlPlay"
+    );
+
+    private static final List<String> FLAVOR_GROUP_PHASE4_SUBS = Arrays.asList(
+            "RealThreesomes", "Threesome", "groupsex", "blowjobsandwich",
+            "Xsome", "SpitRoasted"
+    );
+
+    private static final List<String> FLAVOR_GROUP_PHASE5_SUBS = Arrays.asList(
+            "dp_porn", "doublepenetration", "gangbang", "blowbang"
+    );
+
+    private static final List<String> FLAVOR_ROUGH_PHASE4_SUBS = Arrays.asList(
+            "SheLikesItRough", "choking", "forcedorgasms", "deepthroat",
+            "FaceFuck", "BDSMvideo"
+    );
+
+    private static final List<String> FLAVOR_ROUGH_PHASE5_SUBS = Arrays.asList(
+            "Roughanal", "RuinedOrgasms", "DeepThroatTears", "Throatfucking"
     );
 
     private int pace = PACE_STANDARD;
@@ -85,13 +136,34 @@ public class ReelsEscalationManager {
     private int stageClipsWatched = 0;
     private boolean inAfterglow = false;
 
+    private boolean flavorCumshots = true;
+    private boolean flavorAnal = false;
+    private boolean flavorLesbian = false;
+    private boolean flavorGroup = false;
+    private boolean flavorRough = false;
+
     private final Set<String> sessionMutedSubreddits = new HashSet<>();
     private final Set<String> sessionBoostedSubreddits = new HashSet<>();
     private final Set<String> recentBatchSubreddits = new LinkedHashSet<>();
     private final Random random = new Random();
 
     public void resetSession(int pace) {
+        resetSession(pace, true, false, false, false, false);
+    }
+
+    public void resetSession(int pace,
+                             boolean flavorCumshots,
+                             boolean flavorAnal,
+                             boolean flavorLesbian,
+                             boolean flavorGroup,
+                             boolean flavorRough) {
         this.pace = (pace >= PACE_QUICK && pace <= PACE_SLOW_BURN) ? pace : PACE_STANDARD;
+        this.flavorCumshots = flavorCumshots;
+        this.flavorAnal = flavorAnal;
+        this.flavorLesbian = flavorLesbian;
+        this.flavorGroup = flavorGroup;
+        this.flavorRough = flavorRough;
+
         this.currentStage = 0;
         this.stageActiveElapsedMs = 0L;
         this.stageClipsWatched = 0;
@@ -107,6 +179,18 @@ public class ReelsEscalationManager {
 
     public boolean isInAfterglow() {
         return inAfterglow;
+    }
+
+    public String getCurrentPhaseTitle() {
+        if (inAfterglow) return "Afterglow • Wind-down";
+        switch (currentStage) {
+            case 0: return "Phase 1 • Tease & Striptease";
+            case 1: return "Phase 2 • Reveal & Solo";
+            case 2: return "Phase 3 • Sensual & Oral";
+            case 3: return "Phase 4 • Peak Action";
+            case 4:
+            default: return "Phase 5 • Climax";
+        }
     }
 
     public void muteSubredditForSession(@Nullable String subredditName) {
@@ -131,19 +215,13 @@ public class ReelsEscalationManager {
                 sessionBoostedSubreddits.add(clean);
             }
         }
-        // User is vibing with current stage — subtly ease pacing slightly
         stageActiveElapsedMs = Math.max(0L, stageActiveElapsedMs - 20_000L);
     }
 
     public void onClipSavorLocked() {
-        // Savoring loops slowly eases progression
         stageActiveElapsedMs = Math.max(0L, stageActiveElapsedMs - 15_000L);
     }
 
-    /**
-     * Advances active watch time and checks if we should organically step to the next stage.
-     * @return true if the stage changed.
-     */
     public boolean recordActiveWatch(long deltaMs, boolean clipCompleted) {
         if (deltaMs > 0) {
             stageActiveElapsedMs += deltaMs;
@@ -175,11 +253,10 @@ public class ReelsEscalationManager {
     }
 
     /**
-     * Builds a 20-subreddit query pool weighted cleanly for the active escalation stage,
-     * smoothly overlapping 25% into the next stage during the final 20% of each stage.
+     * Builds a balanced subreddit query batch tailored strictly to the active mood phase
+     * and selected flavors, softly blending 25% of the next phase during the closing 25%.
      */
     public List<String> buildEscalationBatch(Context context, SharedPreferences prefs, int maxCount) {
-        Map<String, List<String>> allCats = NsfwCategoryManager.loadCategories(context, prefs);
         Set<String> permanentlyBlocked = ReelsPreferencesManager.getBlockedSubreddits(prefs);
 
         List<String> primaryPool = new ArrayList<>();
@@ -187,22 +264,23 @@ public class ReelsEscalationManager {
 
         float progress = getStageProgressFraction();
         if (inAfterglow) {
-            collectSubsForCategories(allCats, AFTERGLOW_CATEGORIES, primaryPool, permanentlyBlocked);
+            appendFiltered(AFTERGLOW_POOL, primaryPool, permanentlyBlocked);
         } else if (currentStage == 4) {
+            List<String> peakSubs = getPoolForStage(4);
             if (progress < 0.65f) {
-                collectSubsForCategories(allCats, STAGE_5_PEAK_CATEGORIES, primaryPool, permanentlyBlocked);
-                collectSubsForCategories(allCats, AFTERGLOW_CATEGORIES, nextPool, permanentlyBlocked);
+                appendFiltered(peakSubs, primaryPool, permanentlyBlocked);
+                appendFiltered(AFTERGLOW_POOL, nextPool, permanentlyBlocked);
             } else {
-                collectSubsForCategories(allCats, AFTERGLOW_CATEGORIES, primaryPool, permanentlyBlocked);
-                collectSubsForCategories(allCats, STAGE_5_PEAK_CATEGORIES, nextPool, permanentlyBlocked);
+                appendFiltered(AFTERGLOW_POOL, primaryPool, permanentlyBlocked);
+                appendFiltered(peakSubs, nextPool, permanentlyBlocked);
             }
         } else {
-            collectSubsForCategories(allCats, getCategoriesForStage(currentStage), primaryPool, permanentlyBlocked);
-            collectSubsForCategories(allCats, getCategoriesForStage(currentStage + 1), nextPool, permanentlyBlocked);
+            appendFiltered(getPoolForStage(currentStage), primaryPool, permanentlyBlocked);
+            appendFiltered(getPoolForStage(currentStage + 1), nextPool, permanentlyBlocked);
         }
 
-        // Fallback if user modified/cleared categories
         if (primaryPool.isEmpty()) {
+            Map<String, List<String>> allCats = NsfwCategoryManager.loadCategories(context, prefs);
             for (String s : NsfwCategoryManager.getAllSubreddits(allCats)) {
                 String lower = s.toLowerCase(Locale.US);
                 if (!permanentlyBlocked.contains(lower) && !sessionMutedSubreddits.contains(lower)) {
@@ -214,7 +292,6 @@ public class ReelsEscalationManager {
         Collections.shuffle(primaryPool, random);
         Collections.shuffle(nextPool, random);
 
-        // Prefer subreddits not picked in the most recent batch so variety stays high
         List<String> freshPrimary = prioritizeNotRecentlyUsed(primaryPool);
         List<String> freshNext = prioritizeNotRecentlyUsed(nextPool);
 
@@ -222,8 +299,8 @@ public class ReelsEscalationManager {
         if (!freshNext.isEmpty()) {
             if (currentStage == 4 && progress >= 0.45f) {
                 nextShare = Math.max(4, maxCount / 3);
-            } else if (progress >= 0.78f) {
-                nextShare = Math.max(3, maxCount / 4); // Gentle 25% overlap near stage end
+            } else if (progress >= 0.75f) {
+                nextShare = Math.max(3, maxCount / 4);
             } else if (progress >= 0.50f) {
                 nextShare = 2;
             }
@@ -231,13 +308,13 @@ public class ReelsEscalationManager {
 
         Set<String> chosen = new LinkedHashSet<>();
 
-        // Mix in up to 3 session-boosted (bookmarked) subreddits when relevant
         if (!sessionBoostedSubreddits.isEmpty()) {
             List<String> boosted = new ArrayList<>(sessionBoostedSubreddits);
             Collections.shuffle(boosted, random);
-            for (int i = 0; i < Math.min(3, boosted.size()) && chosen.size() < maxCount; i++) {
-                if (!permanentlyBlocked.contains(boosted.get(i)) && !sessionMutedSubreddits.contains(boosted.get(i))) {
-                    chosen.add(boosted.get(i));
+            for (int i = 0; i < Math.min(2, boosted.size()) && chosen.size() < maxCount; i++) {
+                String b = boosted.get(i);
+                if (!permanentlyBlocked.contains(b) && !sessionMutedSubreddits.contains(b)) {
+                    chosen.add(b);
                 }
             }
         }
@@ -252,13 +329,45 @@ public class ReelsEscalationManager {
             chosen.add(freshPrimary.get(i));
         }
 
-        if (recentBatchSubreddits.size() > 80) {
+        if (recentBatchSubreddits.size() > 60) {
             recentBatchSubreddits.clear();
         }
         for (String sub : chosen) {
             recentBatchSubreddits.add(sub.toLowerCase(Locale.US));
         }
         return new ArrayList<>(chosen);
+    }
+
+    private List<String> getPoolForStage(int stage) {
+        List<String> pool = new ArrayList<>();
+        switch (stage) {
+            case 0:
+                pool.addAll(PHASE_1_TEASE);
+                break;
+            case 1:
+                pool.addAll(PHASE_2_SOLO);
+                break;
+            case 2:
+                pool.addAll(PHASE_3_INTIMACY);
+                if (flavorLesbian) pool.addAll(FLAVOR_LESBIAN_SUBS);
+                break;
+            case 3:
+                pool.addAll(PHASE_4_PEAK);
+                if (flavorAnal) pool.addAll(FLAVOR_ANAL_PHASE4_SUBS);
+                if (flavorLesbian) pool.addAll(FLAVOR_LESBIAN_SUBS);
+                if (flavorGroup) pool.addAll(FLAVOR_GROUP_PHASE4_SUBS);
+                if (flavorRough) pool.addAll(FLAVOR_ROUGH_PHASE4_SUBS);
+                break;
+            case 4:
+            default:
+                pool.addAll(PHASE_5_CLIMAX_CORE);
+                if (flavorCumshots) pool.addAll(FLAVOR_CUMSHOTS_SUBS);
+                if (flavorAnal) pool.addAll(FLAVOR_ANAL_PHASE5_SUBS);
+                if (flavorGroup) pool.addAll(FLAVOR_GROUP_PHASE5_SUBS);
+                if (flavorRough) pool.addAll(FLAVOR_ROUGH_PHASE5_SUBS);
+                break;
+        }
+        return pool;
     }
 
     private List<String> prioritizeNotRecentlyUsed(List<String> subs) {
@@ -275,37 +384,19 @@ public class ReelsEscalationManager {
         return fresh;
     }
 
-    private List<String> getCategoriesForStage(int stage) {
-        switch (stage) {
-            case 0: return STAGE_1_CATEGORIES;
-            case 1: return STAGE_2_CATEGORIES;
-            case 2: return STAGE_3_CATEGORIES;
-            case 3: return STAGE_4_CATEGORIES;
-            case 4:
-            default: return STAGE_5_PEAK_CATEGORIES;
-        }
-    }
-
-    private void collectSubsForCategories(Map<String, List<String>> allCats,
-                                          List<String> catNames,
-                                          List<String> out,
-                                          Set<String> permanentlyBlocked) {
+    private void appendFiltered(List<String> source, List<String> out, Set<String> permanentlyBlocked) {
         Set<String> seen = new HashSet<>();
         for (String s : out) {
             seen.add(s.toLowerCase(Locale.US));
         }
-        for (String cat : catNames) {
-            List<String> subs = allCats.get(cat);
-            if (subs == null) continue;
-            for (String s : subs) {
-                String clean = NsfwCategoryManager.sanitizeSubreddit(s);
-                String lower = clean.toLowerCase(Locale.US);
-                if (!clean.isEmpty()
-                        && !permanentlyBlocked.contains(lower)
-                        && !sessionMutedSubreddits.contains(lower)
-                        && seen.add(lower)) {
-                    out.add(clean);
-                }
+        for (String raw : source) {
+            String clean = NsfwCategoryManager.sanitizeSubreddit(raw);
+            String lower = clean.toLowerCase(Locale.US);
+            if (!clean.isEmpty()
+                    && !permanentlyBlocked.contains(lower)
+                    && !sessionMutedSubreddits.contains(lower)
+                    && seen.add(lower)) {
+                out.add(clean);
             }
         }
     }

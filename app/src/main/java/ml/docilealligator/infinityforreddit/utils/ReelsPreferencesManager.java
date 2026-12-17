@@ -32,6 +32,11 @@ public class ReelsPreferencesManager {
     public static final String PREF_GOONING_PRIVACY_SHIELD = "pref_reels_gooning_privacy_shield";
     public static final String PREF_GOONING_HAPTICS = "pref_reels_gooning_haptics";
     public static final String PREF_GOONING_FORCE_UNMUTE = "pref_reels_gooning_force_unmute";
+    public static final String PREF_GOONING_FLAVOR_CUMSHOTS = "pref_reels_gooning_flavor_cumshots";
+    public static final String PREF_GOONING_FLAVOR_ANAL = "pref_reels_gooning_flavor_anal";
+    public static final String PREF_GOONING_FLAVOR_LESBIAN = "pref_reels_gooning_flavor_lesbian";
+    public static final String PREF_GOONING_FLAVOR_GROUP = "pref_reels_gooning_flavor_group";
+    public static final String PREF_GOONING_FLAVOR_ROUGH = "pref_reels_gooning_flavor_rough";
 
     // ─── Blocked Subreddits ──────────────────────────────────────────────
 

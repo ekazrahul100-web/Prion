@@ -287,20 +287,43 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Minimal tap-revealed corner bookmark button in Gooning Mode -->
-        <ImageView
-            android:id="@+id/minimal_bookmark_button"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+        <!-- Minimal tap-revealed bottom corner controls in Gooning Mode -->
+        <LinearLayout
+            android:id="@+id/minimal_bottom_actions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_marginEnd="18dp"
             android:layout_marginBottom="36dp"
-            android:background="@drawable/reels_soft_circle"
-            android:contentDescription="@string/save"
-            android:padding="10dp"
-            android:src="@drawable/ic_bookmark_border_grey_24dp"
-            android:visibility="gone"
-            app:tint="#FFFFFF" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/minimal_loop_button"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/reels_soft_pill"
+                android:drawableStart="@drawable/ic_reels_loop_24dp"
+                android:drawablePadding="6dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="14dp"
+                android:text="Loop"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/minimal_bookmark_button"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/reels_soft_circle"
+                android:contentDescription="@string/save"
+                android:padding="10dp"
+                android:src="@drawable/ic_bookmark_border_grey_24dp"
+                app:tint="#FFFFFF" />
+        </LinearLayout>
 
     </FrameLayout>
 

@@ -185,6 +185,8 @@ public class ReelsActivity extends BaseActivity {
     private View minimalTopBar;
     private TextView gooningStageBadge;
     private TextView minimalExitPill;
+    private View minimalBottomActions;
+    private TextView minimalLoopButton;
     private ImageView minimalBookmarkButton;
     private LinearLayout muteSubUndoBar;
     private TextView muteSubUndoText;
@@ -390,6 +392,8 @@ public class ReelsActivity extends BaseActivity {
         minimalTopBar = findViewById(R.id.minimal_top_bar);
         gooningStageBadge = findViewById(R.id.gooning_stage_badge);
         minimalExitPill = findViewById(R.id.minimal_exit_pill);
+        minimalBottomActions = findViewById(R.id.minimal_bottom_actions);
+        minimalLoopButton = findViewById(R.id.minimal_loop_button);
         minimalBookmarkButton = findViewById(R.id.minimal_bookmark_button);
 
         muteSubUndoBar = findViewById(R.id.mute_sub_undo_bar);
@@ -421,6 +425,14 @@ public class ReelsActivity extends BaseActivity {
             } else if (isImmersiveMode) {
                 toggleImmersiveMode(false);
             }
+        });
+
+        minimalLoopButton.setOnClickListener(v -> {
+            if (currentMode != MODE_GOONING) return;
+            boolean nextLocked = !gooningAdapter.isSavorLocked();
+            gooningAdapter.setSavorLocked(nextLocked);
+            updateMinimalLoopButtonUI(nextLocked);
+            scheduleHudAutoHide();
         });
 
         minimalBookmarkButton.setOnClickListener(v -> {
@@ -789,6 +801,11 @@ public class ReelsActivity extends BaseActivity {
 
     private void revealMinimalHudTemporarily() {
         if (currentMode == MODE_GOONING || isImmersiveMode) {
+            if (currentMode == MODE_GOONING && !gooningUseMixtape) {
+                int pct = Math.round(escalationManager.getStageProgressFraction() * 100f);
+                String phaseLabel = escalationManager.getCurrentPhaseTitle();
+                gooningStageBadge.setText(escalationManager.isInAfterglow() ? phaseLabel : phaseLabel + " · " + pct + "%");
+            }
             isMinimalHudVisible = true;
             minimalHudContainer.animate().cancel();
             minimalHudContainer.setAlpha(1f);
@@ -824,7 +841,10 @@ public class ReelsActivity extends BaseActivity {
         if (isGooning || isImmersiveMode) {
             minimalExitPill.setText(isGooning ? "Exit" : "Exit Immersive");
             gooningStageBadge.setVisibility(isGooning ? View.VISIBLE : View.GONE);
-            minimalBookmarkButton.setVisibility(isGooning ? View.VISIBLE : View.GONE);
+            minimalBottomActions.setVisibility(isGooning ? View.VISIBLE : View.GONE);
+            if (isGooning) {
+                updateMinimalLoopButtonUI(gooningAdapter.isSavorLocked());
+            }
             minimalHudContainer.setVisibility(isMinimalHudVisible ? View.VISIBLE : View.GONE);
             minimalHudContainer.setAlpha(isMinimalHudVisible ? 1f : 0f);
         } else {
@@ -833,6 +853,13 @@ public class ReelsActivity extends BaseActivity {
 
         ReelsAdapter adapter = getCurrentAdapter();
         adapter.setChromeModes(isImmersiveMode, isGooning, isGooning || isImmersiveMode || standardControlsHidden);
+    }
+
+    private void updateMinimalLoopButtonUI(boolean locked) {
+        minimalLoopButton.setText(locked ? "Looping ∞" : "Loop");
+        minimalLoopButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                locked ? 0xFFFF8B60 : 0x55000000));
+        minimalLoopButton.setTextColor(locked ? 0xFF111111 : 0xFFFFFFFF);
     }
 
     private void updateMinimalBookmarkIcon(@Nullable Post post) {
@@ -1145,8 +1172,10 @@ public class ReelsActivity extends BaseActivity {
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
 
         Map<String, List<String>> map = NsfwCategoryManager.loadCategories(this, mSharedPreferences);
+        Map<String, List<String>> liveAction = new java.util.LinkedHashMap<>(map);
+        liveAction.remove("Hentai & Animated");
         List<CategoryAdapter.CategoryItem> items = new ArrayList<>();
-        items.add(new CategoryAdapter.CategoryItem("All NSFW", NsfwCategoryManager.getAllSubreddits(map).size()));
+        items.add(new CategoryAdapter.CategoryItem("All NSFW", NsfwCategoryManager.getAllSubreddits(liveAction).size()));
 
         for (Map.Entry<String, List<String>> entry : map.entrySet()) {
             items.add(new CategoryAdapter.CategoryItem(entry.getKey(), entry.getValue().size()));
@@ -1305,6 +1334,11 @@ public class ReelsActivity extends BaseActivity {
         TextView paceQuick = sheetView.findViewById(R.id.gooning_pace_quick);
         TextView paceStandard = sheetView.findViewById(R.id.gooning_pace_standard);
         TextView paceSlow = sheetView.findViewById(R.id.gooning_pace_slow);
+        TextView flavorCumshots = sheetView.findViewById(R.id.gooning_flavor_cumshots);
+        TextView flavorAnal = sheetView.findViewById(R.id.gooning_flavor_anal);
+        TextView flavorLesbian = sheetView.findViewById(R.id.gooning_flavor_lesbian);
+        TextView flavorGroup = sheetView.findViewById(R.id.gooning_flavor_group);
+        TextView flavorRough = sheetView.findViewById(R.id.gooning_flavor_rough);
         View mixtapePickerBtn = sheetView.findViewById(R.id.gooning_mixtape_picker_btn);
         TextView mixtapeSummary = sheetView.findViewById(R.id.gooning_mixtape_summary);
         SwitchCompat privacySwitch = sheetView.findViewById(R.id.gooning_privacy_switch);
@@ -1314,9 +1348,26 @@ public class ReelsActivity extends BaseActivity {
 
         boolean savedUseMixtape = mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_USE_MIXTAPE, false);
         final int[] selectedPace = {mSharedPreferences.getInt(ReelsPreferencesManager.PREF_GOONING_PACE, ReelsEscalationManager.PACE_STANDARD)};
+        final boolean[] flavors = {
+                mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_CUMSHOTS, true),
+                mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_ANAL, false),
+                mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_LESBIAN, false),
+                mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_GROUP, false),
+                mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_ROUGH, false)
+        };
         privacySwitch.setChecked(mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_PRIVACY_SHIELD, true));
         hapticsSwitch.setChecked(mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_HAPTICS, true));
         unmuteSwitch.setChecked(mSharedPreferences.getBoolean(ReelsPreferencesManager.PREF_GOONING_FORCE_UNMUTE, false));
+
+        TextView[] flavorPills = {flavorCumshots, flavorAnal, flavorLesbian, flavorGroup, flavorRough};
+        for (int i = 0; i < flavorPills.length; i++) {
+            final int idx = i;
+            updateFlavorPill(flavorPills[idx], flavors[idx]);
+            flavorPills[idx].setOnClickListener(v -> {
+                flavors[idx] = !flavors[idx];
+                updateFlavorPill(flavorPills[idx], flavors[idx]);
+            });
+        }
 
         if (savedUseMixtape) {
             mixtapeRadio.setChecked(true);
@@ -1361,16 +1412,29 @@ public class ReelsActivity extends BaseActivity {
             mSharedPreferences.edit()
                     .putBoolean(ReelsPreferencesManager.PREF_GOONING_USE_MIXTAPE, useMixtape)
                     .putInt(ReelsPreferencesManager.PREF_GOONING_PACE, selectedPace[0])
+                    .putBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_CUMSHOTS, flavors[0])
+                    .putBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_ANAL, flavors[1])
+                    .putBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_LESBIAN, flavors[2])
+                    .putBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_GROUP, flavors[3])
+                    .putBoolean(ReelsPreferencesManager.PREF_GOONING_FLAVOR_ROUGH, flavors[4])
                     .putBoolean(ReelsPreferencesManager.PREF_GOONING_PRIVACY_SHIELD, privacy)
                     .putBoolean(ReelsPreferencesManager.PREF_GOONING_HAPTICS, haptics)
                     .putBoolean(ReelsPreferencesManager.PREF_GOONING_FORCE_UNMUTE, forceUnmute)
                     .apply();
 
             dialog.dismiss();
-            startGooningSession(useMixtape, selectedPace[0], privacy, haptics, forceUnmute);
+            startGooningSession(useMixtape, selectedPace[0],
+                    flavors[0], flavors[1], flavors[2], flavors[3], flavors[4],
+                    privacy, haptics, forceUnmute);
         });
 
         dialog.show();
+    }
+
+    private void updateFlavorPill(TextView pill, boolean active) {
+        pill.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                active ? 0xFFFF8B60 : 0x26FFFFFF));
+        pill.setTextColor(active ? 0xFF111111 : 0xCCFFFFFF);
     }
 
     private void updatePacePillSelection(TextView quick, TextView standard, TextView slow, int selectedPace) {
@@ -1424,7 +1488,10 @@ public class ReelsActivity extends BaseActivity {
                 .show();
     }
 
-    private void startGooningSession(boolean useMixtape, int pace, boolean privacyShield, boolean haptics, boolean forceUnmute) {
+    private void startGooningSession(boolean useMixtape, int pace,
+                                     boolean flavorCumshots, boolean flavorAnal, boolean flavorLesbian,
+                                     boolean flavorGroup, boolean flavorRough,
+                                     boolean privacyShield, boolean haptics, boolean forceUnmute) {
         ReelsAdapter oldAdapter = getCurrentAdapter();
         wasMutedBeforeGooning = oldAdapter.isMuted();
         oldAdapter.releasePlayers();
@@ -1442,7 +1509,7 @@ public class ReelsActivity extends BaseActivity {
         gooningProgrammaticAdvance = false;
         isImmersiveMode = false;
         standardControlsHidden = false;
-        escalationManager.resetSession(pace);
+        escalationManager.resetSession(pace, flavorCumshots, flavorAnal, flavorLesbian, flavorGroup, flavorRough);
         activeMixtapeKey = null;
 
         if (privacyShield) {
@@ -1456,7 +1523,7 @@ public class ReelsActivity extends BaseActivity {
         gooningAdapter.setMuted(forceUnmute ? false : wasMutedBeforeGooning);
         viewPager.setAdapter(gooningAdapter);
 
-        gooningStageBadge.setText(useMixtape ? "Mixtape" : "Stage 1 • " + getStageTitle(1));
+        gooningStageBadge.setText(useMixtape ? "Mixtape" : escalationManager.getCurrentPhaseTitle());
         isMinimalHudVisible = true;
         applyWindowAndChromeState();
         scheduleHudAutoHide();
@@ -1505,17 +1572,6 @@ public class ReelsActivity extends BaseActivity {
             lastVolumeDownTimeMs = now;
         }
         return super.onKeyDown(keyCode, event);
-    }
-
-    private String getStageTitle(int stage) {
-        switch (stage) {
-            case 1: return "Warmup";
-            case 2: return "Sensual";
-            case 3: return "Foreplay";
-            case 4: return "Peak Plateau";
-            case 5:
-            default: return "Wind-down";
-        }
     }
 
     private void updateModeUI() {
@@ -1778,8 +1834,7 @@ public class ReelsActivity extends BaseActivity {
                 if (currentMode != MODE_GOONING || gooningUseMixtape) return;
                 boolean stageAdvanced = escalationManager.recordActiveWatch(deltaMs, clipCompleted);
                 if (stageAdvanced) {
-                    int newStage = escalationManager.getCurrentStage();
-                    gooningStageBadge.setText("Stage " + newStage + " • " + getStageTitle(newStage));
+                    gooningStageBadge.setText(escalationManager.getCurrentPhaseTitle());
                     if (gooningHaptics) {
                         View root = findViewById(R.id.reels_root_container);
                         if (root != null) {
@@ -1793,8 +1848,11 @@ public class ReelsActivity extends BaseActivity {
 
             @Override
             public void onSavorLockChanged(boolean savorLocked) {
-                if (savorLocked && currentMode == MODE_GOONING) {
-                    escalationManager.onClipSavorLocked();
+                if (currentMode == MODE_GOONING) {
+                    updateMinimalLoopButtonUI(savorLocked);
+                    if (savorLocked) {
+                        escalationManager.onClipSavorLocked();
+                    }
                 }
             }
 
@@ -2045,7 +2103,9 @@ public class ReelsActivity extends BaseActivity {
 
                     List<String> subs;
                     if (selectedCategory.equals("All NSFW") || !categoriesMap.containsKey(selectedCategory)) {
-                        subs = NsfwCategoryManager.getAllSubreddits(categoriesMap);
+                        Map<String, List<String>> liveActionOnly = new java.util.LinkedHashMap<>(categoriesMap);
+                        liveActionOnly.remove("Hentai & Animated");
+                        subs = NsfwCategoryManager.getAllSubreddits(liveActionOnly);
                     } else {
                         subs = categoriesMap.get(selectedCategory);
                     }
